@@ -102,6 +102,7 @@ extern bool PLUGIN_blur_AddFeatureItem(
 );
 extern void PLUGIN_blur_DrawFeatureFrame(const char *title);
 extern bool PLUGIN_blur_SleepTryEnterIo(void);
+extern bool PLUGIN_blur_SleepFenceReady(void);
 extern void PLUGIN_blur_SleepLeaveIo(void);
 extern u32 PLUGIN_blur_SleepCycleCounter(void);
 NEXUS_PLUGIN_EXTERNAL_FUNC(PLUGIN_blur_AddTickFunc);
@@ -109,6 +110,7 @@ NEXUS_PLUGIN_EXTERNAL_FUNC(PLUGIN_blur_RemoveTickFunc);
 NEXUS_PLUGIN_EXTERNAL_FUNC(PLUGIN_blur_AddFeatureItem);
 NEXUS_PLUGIN_EXTERNAL_FUNC(PLUGIN_blur_DrawFeatureFrame);
 NEXUS_PLUGIN_EXTERNAL_FUNC(PLUGIN_blur_SleepTryEnterIo);
+NEXUS_PLUGIN_EXTERNAL_FUNC(PLUGIN_blur_SleepFenceReady);
 NEXUS_PLUGIN_EXTERNAL_FUNC(PLUGIN_blur_SleepLeaveIo);
 NEXUS_PLUGIN_EXTERNAL_FUNC(PLUGIN_blur_SleepCycleCounter);
 
@@ -154,7 +156,7 @@ PLUGIN_DATA(coin) void *pluginTable_coin[] = {
     (void*)FSUSER_CreateFile,
     (void*)PLUGIN_MENU_LoadData,
     (void*)PLUGIN_MENU_SaveData,
-    (void*)svcControlProcess,
+    (void*)svcWaitSynchronization,
     (void*)svcSleepThread,
     (void*)OpenProcessByName,
     (void*)RecursiveLock_Init,
@@ -168,6 +170,14 @@ PLUGIN_DATA(coin) void *pluginTable_coin[] = {
     (void*)PLUGIN_blur_SleepCycleCounter,
     (void*)PLUGIN_MENU_RegisterBridgeReceiver,
     (void*)PLUGIN_MENU_UnregisterBridgeReceiver,
+    (void*)svcGetProcessId,
+    (void*)PLUGIN_blur_SleepFenceReady,
+    (void*)svcGetProcessList,
+    (void*)svcOpenProcess,
+    (void*)svcGetProcessInfo,
+    (void*)svcMapProcessMemoryEx,
+    (void*)svcUnmapProcessMemoryEx,
+    (void*)FSUSER_OpenFileDirectly,
 };
 
 #define COIN_BLUR__AddTickFunc            ((bool(*)(BlurTickFunc,s64))pluginTable_coin[0])
@@ -209,12 +219,12 @@ PLUGIN_DATA(coin) void *pluginTable_coin[] = {
 #define COIN_HOST__FSUSER_CreateFile       ((Result(*)(FS_Archive,FS_Path,u32,u64))pluginTable_coin[38])
 #define COIN_MENU__LoadData                ((bool(*)(u32,void*,u32))pluginTable_coin[39])
 #define COIN_MENU__SaveData                ((bool(*)(u32,const void*,u32))pluginTable_coin[40])
-#define COIN_HOST__svcControlProcess       ((Result(*)(Handle,ProcessOp,u32,u32))pluginTable_coin[41])
 #define COIN_HOST__RecursiveLock_Init      ((void(*)(RecursiveLock*))pluginTable_coin[44])
 #define COIN_HOST__RecursiveLock_Lock      ((void(*)(RecursiveLock*))pluginTable_coin[45])
 #define COIN_HOST__RecursiveLock_Unlock    ((void(*)(RecursiveLock*))pluginTable_coin[46])
 #define COIN_HOST__Sleep_TryEnterIo        ((bool(*)(void))pluginTable_coin[47])
 #define COIN_HOST__Sleep_LeaveIo           ((void(*)(void))pluginTable_coin[48])
+#define COIN_BLUR__SleepFenceReady        ((bool(*)(void))pluginTable_coin[56])
 #define COIN_BLUR__SleepCycleCounter       ((u32(*)(void))pluginTable_coin[52])
 #define COIN_MENU__RegisterBridgeReceiver  ((bool(*)(PluginMenuBridgeRegistration*))pluginTable_coin[53])
 #define COIN_MENU__UnregisterBridgeReceiver ((bool(*)(PluginMenuBridgeRegistration*))pluginTable_coin[54])
@@ -356,7 +366,8 @@ PLUGIN_RODATA(coin) static const char g_coinFrameSide[] = "|";
 PLUGIN_RODATA(coin) static const char g_coinFrameRail[] = "----------------------";
 PLUGIN_RODATA(coin) static const char g_psServiceName[] = "ps:ps";
 PLUGIN_RODATA(coin) static const char g_setCoinsFormat[] = "Set Play Coins: %d";
-PLUGIN_RODATA(coin) static const char g_controlsText[] = "DPAD Up/Down: +-1\nDPAD Right/Left: +-10\nA: Apply";
+PLUGIN_RODATA(coin) static const char g_controlsText[] = "DPAD Up/Down: +-1\nDPAD Right/Left: +-10\n";
+PLUGIN_RODATA(coin) static const char g_applyText[] = "A: Apply";
 PLUGIN_RODATA(coin) static const char g_successText[] = "Play Coins successfully set.";
 PLUGIN_RODATA(coin) static const char g_pendingSpendText[] =
     "Please return to HOME to set coins.";
@@ -375,8 +386,6 @@ PLUGIN_RODATA(coin) static const char g_backText[] = "press B to go back";
 PLUGIN_RODATA(coin) static const char g_noteText[] = "Note:";
 PLUGIN_RODATA(coin) static const char g_reentryText[] = "Changes appear upon Home Menu re-entry";
 PLUGIN_RODATA(coin) static const char g_clearSetLine[] = "Set Play Coins:         ";
-PLUGIN_RODATA(coin) static const char g_emptyResultLine[] = "                                ";
-PLUGIN_RODATA(coin) static const char g_clearResultLine[] = "                            ";
 
 #define COIN_NEWS_EPOCH_OFFSET_MS 3155673600000ULL
 #define COIN_NOTIFICATION_IMAGE_MAX 0x10000u
@@ -492,35 +501,9 @@ PLUGIN_RODATA(coin) static const u16 g_coinMonthStart[12] = {
     0u, 31u, 59u, 90u, 120u, 151u, 181u, 212u, 243u, 273u, 304u, 334u,
 };
 
-PLUGIN_RODATA(coin) static const u32 g_coinNewsBlueLedWords[COIN_NEWS_LED_WORD_COUNT] = {
-    0x00FF3C50, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0xDEF0FF00, 0xFF008CBF, 0x8CBFDEF0,
+PLUGIN_RODATA(coin) static const u32 g_coinNewsLedWave[8] = {
     0xDEF0FF00, 0xFF008CBF, 0x8CBFDEF0, 0xDEF0FF00,
-    0x66008CBF, 0x00FF3C50, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0xDEF0FF00, 0xFF008CBF,
-    0x8CBFDEF0, 0xDEF0FF00, 0xFF008CBF, 0x8CBFDEF0,
-    0xDEF0FF00, 0x00008CBF,
-};
-PLUGIN_RODATA(coin) static const u32 g_coinNewsYellowLedWords[COIN_NEWS_LED_WORD_COUNT] = {
-    0x00FF3C50, 0xDEF0FF00, 0xFF008CBF, 0x8CBFDEF0,
-    0xDEF0FF00, 0xFF008CBF, 0x8CBFDEF0, 0xDEF0FF00,
-    0x66008CBF, 0xDEF0FF00, 0xFF008CBF, 0x8CBFDEF0,
-    0xDEF0FF00, 0xFF008CBF, 0x8CBFDEF0, 0xDEF0FF00,
-    0x66008CBF, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00FF3C50, 0xDEF0FF00, 0xFF008CBF,
-    0x8CBFDEF0, 0xDEF0FF00, 0xFF008CBF, 0x8CBFDEF0,
-    0xDEF0FF00, 0x00008CBF, 0xDEF0FF00, 0xFF008CBF,
-    0x8CBFDEF0, 0xDEF0FF00, 0xFF008CBF, 0x8CBFDEF0,
-    0xDEF0FF00, 0x00008CBF, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000,
+    0xFF008CBF, 0x8CBFDEF0, 0xDEF0FF00, 0x66008CBF,
 };
 // shared NAND extdata path, low word comes before the usual 0x00048000 high word
 PLUGIN_RODATA(coin) static const u32 g_gameCoinArchivePath[3] = {
@@ -565,11 +548,18 @@ PLUGIN_BSS(coin) static u32 g_coinNotificationScratchAddress;
 PLUGIN_BSS(coin) static bool g_coinAchievementSavePresent;
 PLUGIN_BSS(coin) static bool g_coinAchievementSaveValid;
 PLUGIN_BSS(coin) static u32 g_coinAchievementSavedMask;
+PLUGIN_BSS(coin) static bool g_coinMenuSettingsLoaded;
 PLUGIN_BSS(coin) static bool g_coinAchievementsEnabled;
 PLUGIN_BSS(coin) static bool g_coinProgressiveCostEnabled;
 PLUGIN_BSS(coin) static bool g_coinSavePending;
 PLUGIN_BSS(coin) static bool g_coinBootRekeyPending;
 PLUGIN_BSS(coin) static bool g_coinCatchupNeedsFullSave;
+PLUGIN_BSS(coin) static struct
+{
+    u32 epoch, generation, day, today;
+    u32 wallet, recommended, earned, spent;
+    bool progressive;
+} g_coinBooked;
 PLUGIN_BSS(coin) static bool g_coinDayTransitionAuthorized;
 PLUGIN_BSS(coin) static bool g_coinHomeRollPending;
 PLUGIN_BSS(coin) static bool g_coinEarnedEventPending;
@@ -581,7 +571,9 @@ PLUGIN_BSS(coin) static u32 g_coinCompletedWindowBeforeRoll;
 PLUGIN_BSS(coin) static u32 g_coinExtendedData[COIN_FILE_EXTENSION_WORDS];
 PLUGIN_BSS(coin) static u32 g_coinAccountingSavedGeneration;
 PLUGIN_BSS(coin) static bool g_coinAssetsReady;
-PLUGIN_BSS(coin) static bool g_coinStartupAttached;
+enum { COIN_STARTUP_ATTACHED = 8u };
+PLUGIN_BSS(coin) static u8 g_coinStartupReceipt;
+PLUGIN_BSS(coin) static bool g_coinStartupLedgerSaved;
 PLUGIN_BSS(coin) static bool g_coinExtendedDirty;
 PLUGIN_BSS(coin) static bool g_coinRolloverDirty;
 PLUGIN_BSS(coin) static bool g_coinMilestoneEvent;
@@ -591,7 +583,6 @@ PLUGIN_BSS(coin) static u32 g_coinFlatModeChangeGeneration;
 PLUGIN_BSS(coin) static u32 g_coinCatchupAppliedGeneration;
 PLUGIN_BSS(coin) static u32 g_coinNativeSentinelDay;
 PLUGIN_BSS(coin) static u32 g_coinLastSleepCycle;
-PLUGIN_BSS(coin) static bool g_coinBootSentinelPending;
 PLUGIN_BSS(coin) static char (*g_coinAchievementTitles)[40];
 PLUGIN_BSS(coin) static char *g_coinAchievementDetailTitle;
 PLUGIN_BSS(coin) static char *g_coinAchievementDetailMessage;
@@ -609,17 +600,24 @@ PLUGIN_BSS(coin) static u32 g_coinNewsRawRemoved;
 #define coinsSpent     g_coinChange[1]
 
 extern bool PLUGIN_coin_AttachHomeMenu(bool *incompatible);
-extern bool PLUGIN_coin_HomeMenuLoaded(void);
+extern bool PLUGIN_coin_ColdHomeTick(void), PLUGIN_coin_ColdHomeStillLive(void);
+extern void PLUGIN_coin_ReconcileHome(void);
+extern bool PLUGIN_coin_StartupOwnsHome(void);
+extern bool PLUGIN_coin_StartupNativeReady(void);
+extern bool PLUGIN_coin_ReleaseStartupHome(void);
 PLUGIN_CODE(coin) static void PLUGIN_coin_OnBlurTick(u64 delta);
 PLUGIN_CODE(coin) static void PLUGIN_coin_OnSettingsFastTick(u64 delta);
 extern bool PLUGIN_coin_LockHomeState(Handle *processHandleOut);
+extern bool PLUGIN_coin_HomeWriteCurrent(Handle home);
 extern bool PLUGIN_coin_UnlockHomeState(Handle processHandle);
 extern bool PLUGIN_coin_CopyHomeAccounting(u32 out[5], u32 *generation);
 extern bool PLUGIN_coin_HomeAccountingChanged(u32 savedGeneration);
 extern u32 PLUGIN_coin_HomeCatchupState(void);
 extern bool PLUGIN_coin_HomeFinishedDay(u32 stamp);
 extern bool PLUGIN_coin_CopyHomeCatchup(u32 out[5]);
-extern void PLUGIN_coin_AcknowledgeHomeCatchup(u32 generation);
+extern bool PLUGIN_coin_CommitCatchupReceipt(Handle lease,u32 wallet,u32 generation);
+extern bool PLUGIN_coin_PublishCommittedDisplay(Handle lease,u32 native,u32 full);
+extern u32 PLUGIN_coin_HomeEpoch(void);
 extern bool PLUGIN_coin_SetHomeFlatMode(bool flat);
 extern void PLUGIN_coin_PublishSavedExtension(u32 generation, u32 todayWord,
     u32 dayState);
@@ -637,9 +635,9 @@ extern u32 PLUGIN_coin_RtcPreviousCoinsToday(void);
 extern u32 PLUGIN_coin_RtcDecisionCalendarStamp(void);
 extern u32 PLUGIN_coin_RtcObservedCalendarStamp(void);
 extern void PLUGIN_coin_ConsumeRtcDayDecision(void);
-extern Result PLUGIN_coin_TriggerAchievement(u32 achievementIndex);
+static Result PLUGIN_coin_TriggerAchievementImpl(u32 achievementIndex);
 static void PLUGIN_coin_SyncAchievementSettingToExtendedData(void);
-static void PLUGIN_coin_HandleCoins(void);
+static void PLUGIN_coin_HandleCoins(bool startup);
 static u32 *PLUGIN_coin_CommandBuffer(void);
 
 PLUGIN_CODE(coin) static void PLUGIN_coin_SaveMenuSettings(void)
@@ -654,7 +652,7 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_SaveMenuSettings(void)
     // Loader needs both Settings before HOME starts
     PLUGIN_coin_SyncAchievementSettingToExtendedData();
     if (g_patchedHome && !g_coinsFailed && g_coinExtendedDirty)
-        PLUGIN_coin_HandleCoins();
+        PLUGIN_coin_HandleCoins(false);
 }
 
 PLUGIN_CODE(coin) static void PLUGIN_coin_LoadMenuSettings(void)
@@ -680,6 +678,36 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_LoadMenuSettings(void)
     }
 
     g_coinChange[3] = g_coinProgressiveCostEnabled ? 1u : 0u;
+}
+
+// the caller holds the Coin lock and must leave I/O if this succeeds
+PLUGIN_CODE(coin) static bool PLUGIN_coin_TrySleepIo(void)
+{
+    return COIN_BLUR__SleepFenceReady && COIN_BLUR__SleepFenceReady() &&
+        COIN_HOST__Sleep_TryEnterIo();
+}
+
+PLUGIN_CODE(coin) static bool PLUGIN_coin_TryIo(void)
+{
+    if (g_coinsFailed || !PLUGIN_coin_TrySleepIo())
+        return false;
+    if (!g_coinMenuSettingsLoaded)
+    {
+        PLUGIN_coin_LoadMenuSettings();
+        g_coinMenuSettingsLoaded = true;
+    }
+    return true;
+}
+
+PLUGIN_CODE(coin) static void PLUGIN_coin_RunWithIo(void (*action)(void))
+{
+    COIN_HOST__RecursiveLock_Lock(&g_coinStateLock);
+    if (PLUGIN_coin_TryIo())
+    {
+        action();
+        COIN_HOST__Sleep_LeaveIo();
+    }
+    COIN_HOST__RecursiveLock_Unlock(&g_coinStateLock);
 }
 
 static u16 PLUGIN_coin_GetTodayWalked(void);
@@ -826,6 +854,12 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_HandleSettingsRequest(void)
     u32 request[4];
     u32 oldAccounting[5];
     u32 oldGeneration = 0;
+    // HOME may have finished a catch-up just before we got the writer
+    if (PLUGIN_coin_HomeCatchupState())
+    {
+        (void)PLUGIN_coin_UnlockHomeState(homeProcess);
+        return;
+    }
     if (!PLUGIN_coin_CopySettingsRequest(request) ||
         !PLUGIN_coin_CopyHomeAccounting(oldAccounting, &oldGeneration))
     {
@@ -901,6 +935,8 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_HandleSettingsRequest(void)
             rc = archiveCloseRc;
     }
 
+    if (R_SUCCEEDED(rc) && !PLUGIN_coin_HomeWriteCurrent(homeProcess))
+        rc = (Result)-1;
     if (R_SUCCEEDED(rc))
     {
         g_coinRolloverDirty = false;
@@ -1011,27 +1047,11 @@ PLUGIN_CODE(coin) static bool PLUGIN_coin_CatchupCanSettleBeforeRoll(
             COIN_EXT_DAY_REBASE_PRESERVE);
 }
 
-PLUGIN_CODE(coin) static bool PLUGIN_coin_HomeDateAllowsSettlement(
-    u32 homeStamp, u32 currentStamp, u32 privateDay, u32 pending,
-    bool hasCatchup, const u32 catchup[5], u32 currentDay)
-{
-    if (homeStamp == currentStamp ||
-        (!homeStamp && !privateDay && !pending))
-        return true;
-
-    // a verified, completed HOME catch-up must be saved even if RTC moved on
-    if (!hasCatchup || homeStamp != catchup[1])
-        return false;
-    u32 catchupDay = PLUGIN_coin_SettingsDayOrdinal(catchup[1]);
-    return catchupDay && currentDay >= catchupDay &&
-        currentDay - catchupDay <= COIN_DAY_HISTORY_COUNT;
-}
-
-PLUGIN_CODE(coin) static void PLUGIN_coin_HandleCoins(void)
+PLUGIN_CODE(coin) static void PLUGIN_coin_HandleCoins(bool startup)
 {
     // setup loaded the persisted key, don't rekey ahead of a full save
     Handle homeProcess = 0;
-    if (!PLUGIN_coin_LockHomeState(&homeProcess))
+    if ((startup && !PLUGIN_coin_StartupOwnsHome()) || !PLUGIN_coin_LockHomeState(&homeProcess))
     {
         g_coinSavePending = true;
         return;
@@ -1063,17 +1083,37 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_HandleCoins(void)
     u32 datedGeneration = 0;
     u32 privateDay = g_coinExtendedData[COIN_EXT_LAST_DAY_WORD] &
         COIN_EXT_DAY_VALUE_MASK;
-    // HOME settles catch-up against old Today before this save rotates the buckets
+    const u32 epoch = PLUGIN_coin_HomeEpoch();
+    const bool dated = currentDay && currentStamp &&
+        PLUGIN_coin_CopyHomeAccounting(datedAccounting, &datedGeneration);
+    // seal and phase 4 both keep later HOME calculations out
+    if (dated && (startup || hasCatchup) && datedAccounting[4] != currentStamp &&
+        PLUGIN_coin_HomeFinishedDay(datedAccounting[4]))
+    {
+        u32 sealedDay = PLUGIN_coin_SettingsDayOrdinal(datedAccounting[4]);
+        if (sealedDay && privateDay <= sealedDay && sealedDay < currentDay)
+        {
+            currentDay = sealedDay;
+            currentStamp = datedAccounting[4];
+        }
+    }
     bool settleBeforeRoll = PLUGIN_coin_CatchupCanSettleBeforeRoll(
         hasCatchup, catchup, currentDay, currentStamp, privateDay);
-    // without catch-up, HOME still has to finish today's calculation first
     bool homeFinishedDay = PLUGIN_coin_HomeFinishedDay(currentStamp);
-    if (!currentDay || !currentStamp ||
-        !PLUGIN_coin_CopyHomeAccounting(datedAccounting, &datedGeneration) ||
-        // don't publish a new private day alongside stale HOME accounting
-        !PLUGIN_coin_HomeDateAllowsSettlement(datedAccounting[4],
-            currentStamp, privateDay, PLUGIN_coin_PendingEarned(),
-            hasCatchup, catchup, currentDay) ||
+    // retry the save, not the payout
+    const bool retryBooked = hasCatchup && catchup[4] &&
+        catchup[4] == g_coinCatchupAppliedGeneration;
+    if (!dated || (hasCatchup && (datedAccounting[4] != catchup[1] ||
+            datedGeneration != catchup[4])) ||
+        (datedAccounting[4] != currentStamp &&
+            (datedAccounting[4] || privateDay || PLUGIN_coin_PendingEarned())) ||
+        (retryBooked && (!g_coinSavePending || !epoch || epoch != g_coinBooked.epoch ||
+            datedGeneration != g_coinBooked.generation || PLUGIN_coin_PendingEarned() ||
+            g_coinExtendedData[COIN_EXT_LAST_DAY_WORD] != g_coinBooked.day ||
+            g_coinExtendedData[COIN_EXT_TODAY_WORD] != g_coinBooked.today ||
+            coinsBin != g_coinBooked.wallet || coinsRec != g_coinBooked.recommended ||
+            coinsTrue != g_coinBooked.earned || coinsEverSpent != g_coinBooked.spent ||
+            g_coinProgressiveCostEnabled != g_coinBooked.progressive)) ||
         (privateDay && privateDay != currentDay && !settleBeforeRoll &&
             !(catchupState == 0u && !hasCatchup && homeFinishedDay &&
                 datedAccounting[4] == currentStamp)))
@@ -1081,6 +1121,14 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_HandleCoins(void)
         g_coinSavePending = true;
         (void)PLUGIN_coin_UnlockHomeState(homeProcess);
         return;
+    }
+
+    bool spentEvent = false, milestoneEvent = false;
+    if (retryBooked)
+    {
+        spentEvent = coinsEverSpent != g_lastEverSpent;
+        milestoneEvent = g_coinMilestoneEvent;
+        goto save_booked;
     }
 
     bool otherWork = hasCatchup || !g_patchedHome ||
@@ -1191,8 +1239,8 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_HandleCoins(void)
         g_coinEarnedEventPending = true;
     u32 todayEarned = earnedBatch - previousDayShadow;
 
-    bool spentEvent = coinsEverSpent != g_lastEverSpent;
-    bool milestoneEvent = g_coinMilestoneEvent;
+    spentEvent = coinsEverSpent != g_lastEverSpent;
+    milestoneEvent = g_coinMilestoneEvent;
 
     PLUGIN_coin_AddTodayWalked(todayEarned, currentDay);
     PLUGIN_coin_ClampTodayToHomeCounter(currentDay, currentStamp);
@@ -1204,21 +1252,16 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_HandleCoins(void)
     coinsRec = PLUGIN_coin_SaturatingAdd(coinsRec, earnedBatch);
     PLUGIN_coin_ClampTrackedAccounting();
 
+save_booked:;
     u32 savedWallet = coinsBin;
     u32 savedRecommended = coinsRec;
     u32 savedLifetimeEarned = coinsTrue;
     u32 savedLifetimeSpent = coinsEverSpent;
 
-    u32 accounting[5];
-    u32 accountingGeneration = 0;
-    if (!PLUGIN_coin_CopyHomeAccounting(accounting, &accountingGeneration))
-    {
-        (void)PLUGIN_coin_UnlockHomeState(homeProcess);
-        g_coinSavePending = true;
-        return;
-    }
+    const u32 *accounting = datedAccounting;
+    const u32 accountingGeneration = datedGeneration;
 
-    if (!g_coinProgressiveCostEnabled &&
+    if (!retryBooked && !g_coinProgressiveCostEnabled &&
         accountingGeneration != g_coinAccountingSavedGeneration)
     {
         u32 checkpoint = 0;
@@ -1243,6 +1286,19 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_HandleCoins(void)
             *todayWord = updated;
             g_coinExtendedDirty = true;
         }
+    }
+
+    if (hasCatchup && !retryBooked)
+    {
+        g_coinBooked.epoch = epoch;
+        g_coinBooked.generation = accountingGeneration;
+        g_coinBooked.day = g_coinExtendedData[COIN_EXT_LAST_DAY_WORD];
+        g_coinBooked.today = g_coinExtendedData[COIN_EXT_TODAY_WORD];
+        g_coinBooked.wallet = savedWallet;
+        g_coinBooked.recommended = savedRecommended;
+        g_coinBooked.earned = savedLifetimeEarned;
+        g_coinBooked.spent = savedLifetimeSpent;
+        g_coinBooked.progressive = g_coinProgressiveCostEnabled;
     }
 
     FS_Archive sd;
@@ -1300,6 +1356,10 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_HandleCoins(void)
     if (R_SUCCEEDED(rc) && R_FAILED(archiveCloseRc))
         rc = archiveCloseRc;
 
+    // only count the save if it's still the same HOME
+    if (R_SUCCEEDED(rc) && !PLUGIN_coin_HomeWriteCurrent(homeProcess))
+        rc = (Result)-1;
+
     // the private save has reached disk even if native sentinel setup fails
     if (R_SUCCEEDED(rc))
     {
@@ -1316,16 +1376,23 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_HandleCoins(void)
         }
     }
 
+    if (R_SUCCEEDED(rc) && !PLUGIN_coin_HomeWriteCurrent(homeProcess))
+        rc = (Result)-1;
     if (R_SUCCEEDED(rc))
     {
         PLUGIN_coin_PublishSavedExtension(accountingGeneration,
             g_coinExtendedData[COIN_EXT_TODAY_WORD],
             g_coinExtendedData[COIN_EXT_LAST_DAY_WORD]);
         if (hasCatchup)
-            PLUGIN_coin_AcknowledgeHomeCatchup(catchup[4]);
+        {
+            if (!PLUGIN_coin_CommitCatchupReceipt(homeProcess,savedWallet,catchup[4]))
+                rc = (Result)-1;
+            else
+                g_coinBooked.epoch = 0;
+        }
     }
 
-    // keep HOME paused through the private save and native lock
+    // don't let HOME back in between the two writes
     bool unlocked = PLUGIN_coin_UnlockHomeState(homeProcess);
 
     if (R_FAILED(rc) || !unlocked)
@@ -1333,6 +1400,9 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_HandleCoins(void)
         g_coinSavePending = true;
         return;
     }
+
+    if (startup)
+        g_coinStartupLedgerSaved = true;
 
     bool earnedEvent = g_coinEarnedEventPending;
     bool completedWalkEvent = g_coinCompletedWalkPending;
@@ -1354,18 +1424,22 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_HandleCoins(void)
         PLUGIN_coin_CheckWalkPeriodAchievements(completedDay, completedWeek);
     // check shared balance milestones once after any qualifying event
     if (!earnedEvent && (spentEvent || milestoneEvent))
-        PLUGIN_coin_CheckBalanceAchievements();
+        PLUGIN_coin_CheckBalanceAchievementsImpl();
     if (spentEvent)
-        PLUGIN_coin_CheckSpendAchievements();
+        PLUGIN_coin_CheckSpendAchievementsImpl();
 
     // coins.bin: old 0x20 base, 0x20 extension, optional 8-byte secret mask
 }
 
 PLUGIN_CODE(coin) static bool PLUGIN_coin_SetupCoins(void)
 {
-    // Loader already seeded vanilla state if coins.bin was bad
-    bool initializeFromVanilla = false;
-    if (g_coinStartupAttached)
+    // read the private ledger once while waiting for HOME
+    enum { LOADED = 1u, VANILLA = 2u, EXT_VERIFIED = 4u };
+    bool initializeFromVanilla = (g_coinStartupReceipt & VANILLA) != 0;
+    bool extensionVerified = (g_coinStartupReceipt & EXT_VERIFIED) != 0;
+    if (g_coinStartupReceipt & COIN_STARTUP_ATTACHED)
+        return true;
+    if (g_coinStartupReceipt & LOADED)
         goto finalize_setup;
 
     FS_Archive sd;
@@ -1379,13 +1453,12 @@ PLUGIN_CODE(coin) static bool PLUGIN_coin_SetupCoins(void)
         return false;
 
     bool retry = false;
-    bool extensionVerified = false;
 
     rc = COIN_HOST__FSUSER_OpenFile(
         &file,
         sd,
         COIN_HOST__fsMakePath(PATH_ASCII, g_coinFilePath),
-        FS_OPEN_READ | FS_OPEN_WRITE,
+        FS_OPEN_READ,
         0
     );
 
@@ -1552,26 +1625,6 @@ close_setup_file:
         if (R_FAILED(COIN_HOST__FSFILE_Close(file)))
             retry = true;
 
-        if (!retry)
-        {
-            if (g_coinOffset <= 0x100000u)
-            {
-                if (PLUGIN_coin_HomeMenuLoaded())
-                    g_coinsFailed = true;
-                else
-                    retry = true;
-            }
-            else
-            {
-                bool incompatible = false;
-                if (PLUGIN_coin_AttachHomeMenu(&incompatible))
-                    g_coinStartupAttached = true;
-                else if (incompatible)
-                    g_coinsFailed = true;
-                else
-                    retry = true;
-            }
-        }
     }
     else
         retry = true;
@@ -1579,13 +1632,24 @@ close_setup_file:
     if (R_FAILED(COIN_HOST__FSUSER_CloseArchive(sd)))
         retry = true;
 
-    if (retry || g_coinsFailed)
+    if (retry)
         return false;
+    g_coinStartupReceipt = LOADED | (initializeFromVanilla ? VANILLA : 0u) |
+        (extensionVerified ? EXT_VERIFIED : 0u);
 
 finalize_setup:
-    Handle homeProcess = 0;
-    if (!PLUGIN_coin_LockHomeState(&homeProcess))
+    if (g_coinOffset <= 0x100000u)
+    {
+        g_coinsFailed = PLUGIN_coin_ColdHomeStillLive();
         return false;
+    }
+
+    bool incompatible = false;
+    if (!PLUGIN_coin_AttachHomeMenu(&incompatible))
+    {
+        g_coinsFailed = incompatible;
+        return false;
+    }
 
     if (initializeFromVanilla)
     {
@@ -1611,106 +1675,186 @@ finalize_setup:
             &g_coinFlatModeChangeGeneration);
     }
     g_lastEverSpent = coinsEverSpent;
-    if (!PLUGIN_coin_UnlockHomeState(homeProcess))
-        return false;
-    PLUGIN_coin_HandleCoins();
+    g_coinStartupReceipt |= COIN_STARTUP_ATTACHED;
     return true;
+}
+
+enum {
+    COIN_EDIT_REJECTED = 1, COIN_EDIT_SHORT, COIN_EDIT_PENDING, COIN_EDIT_HELD
+};
+typedef struct {
+    Handle owner;
+    u32 epoch, priorWallet;
+    Result error;
+    u16 requested, spent, priorNative, priorDat;
+    bool held;
+} Edit;
+
+extern u32 PLUGIN_coin_EditorWitness(Handle lease,bool deferred);
+extern bool PLUGIN_coin_EditorCommit(Handle lease,u32 witness,u16 native,u16 dat,u32 wallet);
+#define COIN_EDITOR_DIRECT ((Result(*)(Handle*,FS_ArchiveID,FS_Path,FS_Path,u32,u32))pluginTable_coin[62])
+PLUGIN_BSS(coin) static Edit g_coinEditor;
+
+PLUGIN_CODE(coin) static u16 capped(u16 amount){return amount>300u?300u:amount;}
+PLUGIN_CODE(coin) static u16 nativeValue(u16 amount,u16 spent){u16 n=capped(amount);return n>spent?n-spent:0;}
+
+PLUGIN_CODE(coin) static Result PLUGIN_coin_EditorStatus(void)
+{
+    return g_coinEditor.held ? COIN_EDIT_HELD : g_coinEditor.owner ? COIN_EDIT_PENDING : 0;
+}
+
+PLUGIN_CODE(coin) static u32 PLUGIN_coin_EditorEpoch(void)
+{
+    return g_coinBooked.epoch || PLUGIN_coin_HomeCatchupState() ? 0 : PLUGIN_coin_HomeEpoch();
+}
+
+PLUGIN_CODE(coin) static Result PLUGIN_coin_EditorEnd(Result rc)
+{
+    Handle owner = g_coinEditor.owner;
+    g_coinEditor.epoch = 0;
+    g_coinEditor.owner = 0;
+    if (owner)
+        (void)PLUGIN_coin_UnlockHomeState(owner);
+    return rc;
+}
+
+// the menu and the retry tick both hold the Coin lock and sleep I/O fence
+PLUGIN_CODE(coin) static Result PLUGIN_coin_EditorBegin(u32 *epoch)
+{
+    Result state = PLUGIN_coin_EditorStatus();
+    if (state)
+        return g_coinEditor.error ? g_coinEditor.error : state;
+    g_coinEditor.error = 0;
+    if (g_coinBooked.epoch || !PLUGIN_coin_LockHomeState(&g_coinEditor.owner))
+        return COIN_EDIT_REJECTED;
+    *epoch = PLUGIN_coin_EditorEpoch();
+    return *epoch ? 0 : PLUGIN_coin_EditorEnd(COIN_EDIT_REJECTED);
+}
+
+PLUGIN_CODE(coin) static Result PLUGIN_coin_EditorIo(bool writing,u16 *value,bool *attempted)
+{
+    Handle file = 0;
+    volatile FS_Path archive,path;
+    archive.type=PATH_BINARY; archive.size=sizeof g_gameCoinArchivePath; archive.data=g_gameCoinArchivePath;
+    path.type=PATH_ASCII; path.size=sizeof g_gameCoinPath; path.data=g_gameCoinPath;
+    if (!COIN_EDITOR_DIRECT)
+        return COIN_EDIT_REJECTED;
+    Result rc = COIN_EDITOR_DIRECT(&file,ARCHIVE_SHARED_EXTDATA,archive,path,
+        writing ? FS_OPEN_WRITE : FS_OPEN_READ,0);
+    if (R_SUCCEEDED(rc))
+    {
+        if (!file)
+            return COIN_EDIT_REJECTED;
+        u32 count = 0;
+        if (attempted)
+            *attempted = true;
+        rc = writing
+            ? COIN_HOST__FSFILE_Write(file,&count,4u,value,2u,FS_WRITE_FLUSH)
+            : COIN_HOST__FSFILE_Read(file,&count,4u,value,2u);
+        if (R_SUCCEEDED(rc))
+            rc = count == 2u ? 0 : COIN_EDIT_SHORT;
+        const Result close = COIN_HOST__FSFILE_Close(file);
+        if (R_FAILED(close))
+        {
+            if (!R_FAILED(rc))
+                rc = close;
+            // try the kernel close now. never try this handle again on a later tick
+            if (R_FAILED(COIN_HOST__svcCloseHandle(file)))
+                g_coinEditor.held = true;
+        }
+    }
+    if (rc && !R_FAILED(g_coinEditor.error))
+        g_coinEditor.error = rc;
+    return rc;
+}
+
+PLUGIN_CODE(coin) static Result PLUGIN_coin_EditorCommitPending(u32 verified)
+{
+    Edit *p = &g_coinEditor;
+    if (!verified || PLUGIN_coin_HomeCatchupState() ||
+        !PLUGIN_coin_EditorCommit(p->owner,verified,nativeValue(p->requested,p->spent),
+            capped(p->requested),(u32)p->requested+p->spent))
+        return COIN_EDIT_PENDING;
+    g_coinSavePending = true;
+    return PLUGIN_coin_EditorEnd(0);
 }
 
 PLUGIN_CODE(coin) static Result PLUGIN_coin_UpdatePlayCoins(void)
 {
-    FS_Archive archive;
-    Handle file;
-    Result res = PLUGIN_coin_OpenGameCoinFile(&archive, &file, FS_OPEN_READ);
-    if (R_FAILED(res))
-        return res;
-
-    Handle homeProcess = 0;
-    if (!PLUGIN_coin_LockHomeState(&homeProcess))
+    u32 epoch;
+    Result rc = PLUGIN_coin_EditorBegin(&epoch);
+    if (rc)
+        return rc;
+    u16 before = g_coinDat, observed = 0;
+    rc = PLUGIN_coin_EditorIo(false,&observed,0);
+    if (!rc)
     {
-        PLUGIN_coin_CloseFileArchive(file, archive);
-        return (Result)-1;
-    }
-
-    u32 read = 0;
-    u16 systemCoins = 0;
-    res = COIN_HOST__FSFILE_Read(file, &read, 4, &systemCoins, sizeof(systemCoins));
-    if (R_SUCCEEDED(res) && read == sizeof(systemCoins))
-    {
-        // normal coinsSpent tops at 300, still clamp cheated weirdness
-        coinsSpent = 0;
-        if (g_coinDat > systemCoins)
+        if (PLUGIN_coin_EditorWitness(g_coinEditor.owner,false) != g_coinEditor.owner ||
+            PLUGIN_coin_HomeCatchupState())
+            rc = COIN_EDIT_REJECTED;
+        else
         {
-            u32 spent = g_coinDat - systemCoins;
-            coinsSpent = spent > 300 ? 300 : (u16)spent;
+            coinsSpent = capped(before > observed ? before - observed : 0);
+            COIN_HOST__svcFlushEntireDataCache();
         }
-        COIN_HOST__svcFlushEntireDataCache();
     }
-    else if (R_SUCCEEDED(res))
-    {
-        res = (Result)-1;
-    }
-
-    bool unlocked = PLUGIN_coin_UnlockHomeState(homeProcess);
-    PLUGIN_coin_CloseFileArchive(file, archive);
-    if (!unlocked)
-        return (Result)-1;
-    return res;
+    return PLUGIN_coin_EditorEnd(rc);
 }
 
 PLUGIN_CODE(coin) static Result PLUGIN_coin_SetPlayCoins(u16 amount)
 {
-    FS_Archive archive; // extdata archive
-    Handle file; // gamecoin file handle
-    Result res; // result variable
-
-    // open Nintendo's /gamecoin.dat
-    res = PLUGIN_coin_OpenGameCoinFile(&archive, &file, FS_OPEN_WRITE);
-    if (R_FAILED(res)) // return if error
-        return res;
-
-    Handle homeProcess = 0;
-    if (!PLUGIN_coin_LockHomeState(&homeProcess))
+    Edit *p = &g_coinEditor;
+    u32 epoch;
+    Result rc = PLUGIN_coin_EditorBegin(&epoch);
+    if (rc)
+        return rc;
+    p->priorWallet = coinsBin;
+    p->priorDat = g_coinDat;
+    p->spent = coinsSpent;
+    rc = PLUGIN_coin_EditorIo(false,&p->priorNative,0);
+    if (rc || !PLUGIN_coin_EditorWitness(p->owner,false))
+        return PLUGIN_coin_EditorEnd(rc ? rc : COIN_EDIT_REJECTED);
+    p->requested = amount;
+    p->epoch = epoch;
+    u16 target = nativeValue(amount,p->spent);
+    if (p->priorNative != target)
     {
-        PLUGIN_coin_CloseFileArchive(file, archive);
-        return (Result)-1;
+        bool attempted = false;
+        rc = PLUGIN_coin_EditorIo(true,&target,&attempted);
+        if (rc)
+            return attempted ? rc : PLUGIN_coin_EditorEnd(rc);
     }
+    return PLUGIN_coin_EditorCommitPending(PLUGIN_coin_EditorWitness(p->owner,false));
+}
 
-    // vanilla side still caps at 300, naturally
-    u16 newAmount = amount > 300 ? 300 : amount;
-    u16 savedAmount = newAmount > coinsSpent ? newAmount - coinsSpent : 0;
-    // HOME Menu consumes this vanilla-side balance
-    u32 written = 0;
-    res = COIN_HOST__FSFILE_Write(
-        file,
-        &written,
-        4,
-        &savedAmount,
-        sizeof(savedAmount),
-        FS_WRITE_FLUSH
-    );
-    if (R_SUCCEEDED(res) && written != sizeof(savedAmount))
-        res = (Result)-1;
-    if (R_FAILED(res))
+PLUGIN_CODE(coin) static void PLUGIN_coin_TryEditorPending(void)
+{
+    Edit *p = &g_coinEditor;
+    if (p->held || !p->owner)
+        return;
+    u32 epoch = PLUGIN_coin_EditorEpoch();
+    if (!epoch)
+        return;
+    if (epoch != p->epoch || coinsBin != p->priorWallet || g_coinDat != p->priorDat ||
+        coinsSpent != p->spent)
     {
-        (void)PLUGIN_coin_UnlockHomeState(homeProcess);
-        PLUGIN_coin_CloseFileArchive(file, archive);
-        return res;
+        p->held = true;
+        return;
     }
-
-    // save the file and shared counters together at the HOME boundary
-    coinsBin = (u32)amount + coinsSpent;
-    g_coinDat = newAmount; // save (coins) to coinsDat so that next coinsSpent recalc is correct
-    COIN_HOST__svcFlushEntireDataCache();
-
-    bool unlocked = PLUGIN_coin_UnlockHomeState(homeProcess);
-    Result fileCloseResult = COIN_HOST__FSFILE_Close(file);
-    Result archiveCloseResult = COIN_HOST__FSUSER_CloseArchive(archive);
-    if (!unlocked)
-        return (Result)-1;
-    if (R_FAILED(fileCloseResult))
-        return fileCloseResult;
-    return archiveCloseResult;
+    if (!PLUGIN_coin_EditorWitness(p->owner,true))
+        return;
+    u16 value;
+    if (PLUGIN_coin_EditorIo(false,&value,0))
+        return;
+    u32 verified = PLUGIN_coin_EditorWitness(p->owner,true);
+    if (!verified)
+        return;
+    if (value == nativeValue(p->requested,p->spent))
+        (void)PLUGIN_coin_EditorCommitPending(verified);
+    else if (value == p->priorNative)
+        (void)PLUGIN_coin_EditorEnd(COIN_EDIT_REJECTED);
+    else
+        p->held = true; // neither balance matches. don't guess which edit landed
 }
 
 // native checkpoints are separate, so get PTM total and history before rebasing
@@ -1761,18 +1905,25 @@ PLUGIN_CODE(coin) static bool PLUGIN_coin_ReadNativeStepSnapshot(
 }
 
 // only the worker updates this stamp, never HOME's native load
-PLUGIN_CODE(coin) static void PLUGIN_coin_MaintainNativeSentinel(u32 day, u32 stamp)
+PLUGIN_CODE(coin) static void PLUGIN_coin_MaintainNativeSentinel(u32 day, u32 stamp, bool startup)
 {
     // no private rollover here: HOME settles catch-up before history can rotate
-    if (!g_patchedHome || !PLUGIN_coin_HomeAccountingReady())
+    if ((startup ? !PLUGIN_coin_StartupNativeReady() : !g_patchedHome) ||
+        !PLUGIN_coin_HomeAccountingReady())
         return;
 
     if (!day || !stamp || day == g_coinNativeSentinelDay)
         return;
 
     Handle homeProcess = 0;
-    if (!PLUGIN_coin_LockHomeState(&homeProcess))
+    if ((startup && !PLUGIN_coin_StartupOwnsHome()) || !PLUGIN_coin_LockHomeState(&homeProcess))
         return;
+    // wait for HOME to pick up the saved balance so we don't lose any spending
+    if (PLUGIN_coin_HomeCatchupState())
+    {
+        (void)PLUGIN_coin_UnlockHomeState(homeProcess);
+        return;
+    }
     FS_Archive archive;
     Handle file;
     Result rc = PLUGIN_coin_OpenGameCoinFile(&archive, &file,
@@ -1859,6 +2010,9 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_MaintainNativeSentinel(u32 day, u32 st
         rc = closeRc;
     if (R_SUCCEEDED(rc) && R_FAILED(archiveRc))
         rc = archiveRc;
+    if (R_SUCCEEDED(rc) &&
+        !PLUGIN_coin_PublishCommittedDisplay(homeProcess,record[1]&0xffffu,coinsBin))
+        rc = (Result)-1;
     if (!PLUGIN_coin_UnlockHomeState(homeProcess))
         rc = (Result)-1;
     if (R_SUCCEEDED(rc))
@@ -1898,7 +2052,8 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_MaintainNativeSentinel(u32 day, u32 st
 PLUGIN_CODE(coin) static void PLUGIN_coin_OpenPlayCoinzMenuSerialized(void)
 {
     COIN_HOST__RecursiveLock_Lock(&g_coinStateLock);
-    if (!g_coinsFailed && COIN_HOST__Sleep_TryEnterIo())
+    if (!g_coinBooked.epoch && (!g_coinStartupReceipt || g_patchedHome) &&
+        PLUGIN_coin_TryIo())
     {
         PLUGIN_coin_OpenPlayCoinzMenu();
         COIN_HOST__Sleep_LeaveIo();
@@ -1908,13 +2063,7 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_OpenPlayCoinzMenuSerialized(void)
 
 PLUGIN_CODE(coin) static void PLUGIN_coin_OpenDebugSerialized(void)
 {
-    COIN_HOST__RecursiveLock_Lock(&g_coinStateLock);
-    if (!g_coinsFailed && COIN_HOST__Sleep_TryEnterIo())
-    {
-        PLUGIN_coin_OpenDebug();
-        COIN_HOST__Sleep_LeaveIo();
-    }
-    COIN_HOST__RecursiveLock_Unlock(&g_coinStateLock);
+    PLUGIN_coin_RunWithIo(PLUGIN_coin_OpenDebug);
 }
 
 
@@ -1925,10 +2074,12 @@ PLUGIN_CODE(coin) static bool PLUGIN_coin_ReceiveSettingsBridge(
     (void)payload;
     if (command != COIN_SETTINGS_BRIDGE_START || payloadSize != 0u)
         return true;
+    COIN_HOST__RecursiveLock_Lock(&g_coinStateLock);
     if (!g_coinsFailed && !g_coinSettingsFastPollActive)
         g_coinSettingsFastPollActive =
             COIN_BLUR__AddTickFunc(PLUGIN_coin_OnSettingsFastTick,
                 COIN_SETTINGS_FAST_POLL_NS);
+    COIN_HOST__RecursiveLock_Unlock(&g_coinStateLock);
     return true;
 }
 
@@ -1940,7 +2091,7 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_OnSettingsFastTick(u64 delta)
         return;
 
     COIN_HOST__RecursiveLock_Lock(&g_coinStateLock);
-    if (!g_coinsFailed && g_patchedHome && COIN_HOST__Sleep_TryEnterIo())
+    if (g_patchedHome && PLUGIN_coin_TryIo())
     {
         PLUGIN_coin_HandleSettingsRequest();
         COIN_HOST__Sleep_LeaveIo();
@@ -1967,87 +2118,123 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_StopForIncompatibleHook(void)
     }
 }
 
+PLUGIN_CODE(coin) static bool PLUGIN_coin_FinishStartup(void)
+{
+    if (!PLUGIN_coin_SetupCoins())
+        return false;
+    if (!g_coinStartupLedgerSaved)
+        PLUGIN_coin_HandleCoins(true);
+    if (!g_coinStartupLedgerSaved || PLUGIN_coin_HomeCatchupState() ||
+        !PLUGIN_coin_HomeAccountingReady() || !PLUGIN_coin_StartupOwnsHome())
+        return false;
+
+    u32 day = 0, stamp = 0;
+    if (!PLUGIN_coin_ReadCalendarNow(&day, &stamp))
+        return false;
+    u32 accounting[5], generation;
+    if (!PLUGIN_coin_CopyHomeAccounting(accounting, &generation))
+        return false;
+    // midnight can pass after the private save, before native maintenance
+    const u32 nativeDay = PLUGIN_coin_SettingsDayOrdinal(accounting[4]);
+    if (!nativeDay || nativeDay >= day)
+    {
+        PLUGIN_coin_MaintainNativeSentinel(day, stamp, true);
+        if (g_coinNativeSentinelDay != day)
+            return false;
+    }
+    if (!PLUGIN_coin_ReleaseStartupHome())
+        return false;
+
+    g_coinLastSleepCycle = COIN_BLUR__SleepCycleCounter();
+    return true;
+}
+
 PLUGIN_CODE(coin) static void PLUGIN_coin_OnBlurTick(u64 delta)
 {
     (void)delta;
     COIN_HOST__RecursiveLock_Lock(&g_coinStateLock);
 
-    if (COIN_HOST__Sleep_TryEnterIo())
+    const bool bound = (g_coinStartupReceipt & COIN_STARTUP_ATTACHED) != 0;
+    if ((bound || PLUGIN_coin_ColdHomeTick()) && PLUGIN_coin_TryIo())
     {
-        if (!g_coinsFailed)
+        if (bound)
+            PLUGIN_coin_ReconcileHome();
+        if (!g_patchedHome)
         {
-            if (!g_patchedHome)
+            if (PLUGIN_coin_FinishStartup())
             {
-                if (PLUGIN_coin_SetupCoins())
+                g_patchedHome = true;
+                if (!g_coinAssetsReady)
                 {
-                    g_patchedHome = true;
-                    if (!g_coinAssetsReady)
-                    {
-                        if (R_SUCCEEDED(PLUGIN_coin_EnsurePackedAssets()))
-                            g_coinAssetsReady = true;
-                        else
-                            g_coinAssetRetryTicks = 30u;
-                    }
-                }
-                else if (g_coinsFailed)
-                {
-                    PLUGIN_coin_StopForIncompatibleHook();
-                }
-            }
-            else
-            {
-                bool maintenanceDue = ++g_coinMaintenanceTicks >= 30u;
-                if (maintenanceDue)
-                    g_coinMaintenanceTicks = 0;
-                if (!g_coinAssetsReady && g_coinAssetRetryTicks)
-                {
-                    g_coinAssetRetryTicks--;
                     if (R_SUCCEEDED(PLUGIN_coin_EnsurePackedAssets()))
                         g_coinAssetsReady = true;
+                    else
+                        g_coinAssetRetryTicks = 30u;
                 }
-                PLUGIN_coin_HandleSettingsRequest();
-                u32 sleepCycle = COIN_BLUR__SleepCycleCounter();
-                bool woke = sleepCycle != g_coinLastSleepCycle ||
-                    g_coinBootSentinelPending;
-                g_coinLastSleepCycle = sleepCycle;
-                g_coinBootSentinelPending = false;
-                u32 catchupState = PLUGIN_coin_HomeCatchupState();
-                bool workPending = coinsBin != g_lastCoins || PLUGIN_coin_PendingEarned() ||
-                    g_coinSavePending || coinsEverSpent != g_lastEverSpent ||
-                    g_coinExtendedDirty || PLUGIN_coin_RtcDayDecisionPending() ||
-                    PLUGIN_coin_HomeAccountingChanged(g_coinAccountingSavedGeneration) ||
-                    catchupState == 4u;
-                u32 currentDay = 0;
-                u32 currentStamp = 0;
-                bool calendarSampled = false;
-                if (maintenanceDue || woke || g_coinHomeRollPending)
+            }
+            else if (g_coinsFailed)
+            {
+                PLUGIN_coin_StopForIncompatibleHook();
+            }
+        }
+        else
+        {
+            bool maintenanceDue = ++g_coinMaintenanceTicks >= 30u;
+            if (maintenanceDue)
+                g_coinMaintenanceTicks = 0;
+            if (g_coinEditor.owner)
+            {
+                PLUGIN_coin_TryEditorPending();
+                COIN_HOST__Sleep_LeaveIo();
+                COIN_HOST__RecursiveLock_Unlock(&g_coinStateLock);
+                return;
+            }
+            if (!g_coinAssetsReady && g_coinAssetRetryTicks)
+            {
+                g_coinAssetRetryTicks--;
+                if (R_SUCCEEDED(PLUGIN_coin_EnsurePackedAssets()))
+                    g_coinAssetsReady = true;
+            }
+            PLUGIN_coin_HandleSettingsRequest();
+            u32 sleepCycle = COIN_BLUR__SleepCycleCounter();
+            bool woke = sleepCycle != g_coinLastSleepCycle;
+            g_coinLastSleepCycle = sleepCycle;
+            u32 catchupState = PLUGIN_coin_HomeCatchupState();
+            bool workPending = coinsBin != g_lastCoins || PLUGIN_coin_PendingEarned() ||
+                g_coinSavePending || coinsEverSpent != g_lastEverSpent ||
+                g_coinExtendedDirty || PLUGIN_coin_RtcDayDecisionPending() ||
+                PLUGIN_coin_HomeAccountingChanged(g_coinAccountingSavedGeneration) ||
+                catchupState == 4u;
+            u32 currentDay = 0;
+            u32 currentStamp = 0;
+            bool calendarSampled = false;
+            if (maintenanceDue || woke || g_coinHomeRollPending)
+            {
+                calendarSampled = PLUGIN_coin_ReadCalendarNow(
+                    &currentDay, &currentStamp);
+                if (calendarSampled)
                 {
-                    calendarSampled = PLUGIN_coin_ReadCalendarNow(
-                        &currentDay, &currentStamp);
-                    if (calendarSampled)
-                    {
-                        bool rollPending = PLUGIN_coin_DayHistoryNeedsUpdate(currentDay);
-                        // a completed HOME day should settle on the next 1-second tick
-                        if (rollPending && PLUGIN_coin_HomeFinishedDay(currentStamp))
-                            workPending = true;
-                        if (maintenanceDue)
-                            workPending = workPending ||
-                                PLUGIN_coin_HomeCounterExceedsToday(currentDay, currentStamp);
-                    }
+                    bool rollPending = PLUGIN_coin_DayHistoryNeedsUpdate(currentDay);
+                    // a completed HOME day should settle on the next 1-second tick
+                    if (rollPending && PLUGIN_coin_HomeFinishedDay(currentStamp))
+                        workPending = true;
+                    if (maintenanceDue)
+                        workPending = workPending ||
+                            PLUGIN_coin_HomeCounterExceedsToday(currentDay, currentStamp);
                 }
+            }
 
-                if (workPending && !(catchupState >= 1u && catchupState <= 3u))
-                {
-                    PLUGIN_coin_HandleCoins();
-                    calendarSampled = false;
-                }
-                if (maintenanceDue || woke)
-                {
-                    if (!calendarSampled &&
-                        PLUGIN_coin_ReadCalendarNow(&currentDay, &currentStamp))
-                        (void)PLUGIN_coin_DayHistoryNeedsUpdate(currentDay);
-                    PLUGIN_coin_MaintainNativeSentinel(currentDay, currentStamp);
-                }
+            if (workPending && !(catchupState >= 1u && catchupState <= 3u))
+            {
+                PLUGIN_coin_HandleCoins(false);
+                calendarSampled = false;
+            }
+            if (maintenanceDue || woke)
+            {
+                if (!calendarSampled &&
+                    PLUGIN_coin_ReadCalendarNow(&currentDay, &currentStamp))
+                    (void)PLUGIN_coin_DayHistoryNeedsUpdate(currentDay);
+                PLUGIN_coin_MaintainNativeSentinel(currentDay, currentStamp, false);
             }
         }
 
@@ -2100,8 +2287,8 @@ PLUGIN_MAIN(coin) bool PLUGIN_coin_Main(void)
     if (SYSPLUGIN_MENU_API_LOADER_REVISION(menuApiVersion) < SYSPLUGIN_MENU_LOADER_API_REVISION ||
         SYSPLUGIN_MENU_API_PUBLIC_REVISION(menuApiVersion) < SYSPLUGIN_MENU_PUBLIC_API_REVISION ||
         !COIN_BLUR__AddTickFunc || !COIN_BLUR__RemoveTickFunc ||
-        !COIN_BLUR__AddFeatureItem ||
-        !COIN_BLUR__DrawFeatureFrame || !COIN_MENU__AddItem ||
+        !COIN_HOST__Sleep_TryEnterIo || !COIN_HOST__Sleep_LeaveIo ||
+        !COIN_BLUR__SleepCycleCounter || !COIN_BLUR__SleepFenceReady || !COIN_MENU__AddItem ||
         !COIN_MENU__RemoveItem || !COIN_MENU__OpenPluginFile || !COIN_MENU__UnpackLz10File ||
         !COIN_MENU__ExtractRawFile || !COIN_MENU__ClosePluginFile || !COIN_MENU__LoadData ||
         !COIN_MENU__SaveData || !COIN_HOST__dateTimeToString)
@@ -2111,22 +2298,19 @@ PLUGIN_MAIN(coin) bool PLUGIN_coin_Main(void)
 
     COIN_HOST__RecursiveLock_Init(&g_coinStateLock);
     g_coinLastSleepCycle = COIN_BLUR__SleepCycleCounter();
-    g_coinBootSentinelPending = true;
     g_coinBootRekeyPending = true;
-    PLUGIN_coin_LoadMenuSettings();
 
+    // set up the callbacks before the tick can remove them
+    COIN_HOST__RecursiveLock_Lock(&g_coinStateLock);
     if (!COIN_BLUR__AddTickFunc(PLUGIN_coin_OnBlurTick, 1000000000LL))
-        return false;
-
-    if (!COIN_BLUR__AddFeatureItem(
-            &g_coinBlurFeatureRegistration,
-            COIN_PLUGIN_ID,
-            g_coinDebugTitle,
-            PLUGIN_coin_OpenDebugSerialized))
     {
-        COIN_BLUR__RemoveTickFunc(PLUGIN_coin_OnBlurTick);
+        COIN_HOST__RecursiveLock_Unlock(&g_coinStateLock);
         return false;
     }
+
+    if (COIN_BLUR__AddFeatureItem && COIN_BLUR__DrawFeatureFrame)
+        (void)COIN_BLUR__AddFeatureItem(&g_coinBlurFeatureRegistration,
+            COIN_PLUGIN_ID, g_coinDebugTitle, PLUGIN_coin_OpenDebugSerialized);
 
     if (COIN_MENU__AddItem(
             &g_coinMenuRegistration,
@@ -2151,5 +2335,6 @@ PLUGIN_MAIN(coin) bool PLUGIN_coin_Main(void)
             COIN_MENU__RegisterBridgeReceiver(&g_coinSettingsBridgeRegistration);
     }
 
+    COIN_HOST__RecursiveLock_Unlock(&g_coinStateLock);
     return true;
 }

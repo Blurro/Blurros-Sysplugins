@@ -5,6 +5,12 @@ __attribute__((used)) static void playcoin_menus_manifest(void) { return; }
 
 // PlayCoinz pages and debug UI
 #if defined(PLAYCOIN_MENUS_EDITOR)
+enum { COIN_UI_IDLE = 5, COIN_UI_SPEND };
+PLUGIN_RODATA(coin) static const char g_editPendingText[] = "Edit pending. Close PlayCoinz.";
+PLUGIN_RODATA(coin) static const char g_editHeldText[] = "Editor locked until reboot.";
+PLUGIN_RODATA(coin) static const char g_editHeldWriterText[] = "Coin tracking paused. Reboot.";
+PLUGIN_RODATA(coin) static const char g_editShortText[] = "Short file transfer.";
+
 PLUGIN_CODE(coin) static void PLUGIN_coin_DrawFrame(const char *title)
 {
     COIN_HOST__Draw_DrawString(10, 8, COIN_FRAME_COLOR, g_coinFrameCorner);
@@ -18,37 +24,43 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_DrawFrame(const char *title)
     COIN_HOST__Draw_DrawString(20, 16, COIN_FRAME_TITLE_COLOR, title);
 }
 
+__attribute__((optimize("no-jump-tables")))
 PLUGIN_CODE(coin) static void PLUGIN_coin_DrawEditor(
     u16 playCoins,
     u32 trueCoinDisplay,
     u32 recommendedDisplay,
-    bool pendingSpendBlocked,
-    bool showResult,
-    Result res
+    Result res,
+    bool blocked
 )
 {
     COIN_HOST__Draw_Lock();
     COIN_HOST__Draw_ClearFramebuffer();
     PLUGIN_coin_DrawFrame(g_coinPageTitle);
     COIN_HOST__Draw_DrawFormattedString(20, 40, COLOR_WHITE, g_setCoinsFormat, playCoins);
-    COIN_HOST__Draw_DrawString(20, 60, COLOR_WHITE, g_controlsText);
+    Result pending = PLUGIN_coin_EditorStatus();
+    if (!pending)
+    {
+        u32 applyY = COIN_HOST__Draw_DrawString(20, 60, COLOR_WHITE, g_controlsText);
+        if (!blocked)
+            COIN_HOST__Draw_DrawString(20, applyY, COLOR_WHITE, g_applyText);
+    }
 
-    if (pendingSpendBlocked)
+    u32 y = 100;
+    if (pending)
     {
-        COIN_HOST__Draw_DrawString(20, 100, COLOR_TITLE, g_pendingSpendText);
+        COIN_HOST__Draw_DrawString(20, y, COLOR_TITLE,
+            pending == COIN_EDIT_HELD ?
+                (g_coinEditor.owner ? g_editHeldWriterText : g_editHeldText) : g_editPendingText);
+        y += 10;
+        res = g_coinEditor.error ? g_coinEditor.error : COIN_UI_IDLE;
     }
-    else if (showResult)
+    if (R_FAILED(res))
+        COIN_HOST__Draw_DrawFormattedString(20, y, COLOR_RED, g_errorFormat, (unsigned long)(u32)res);
+    else if (res != COIN_UI_IDLE)
     {
-        if (R_SUCCEEDED(res))
-            COIN_HOST__Draw_DrawString(20, 100, COLOR_GREEN, g_successText);
-        else if (res == (Result)-1)
-            COIN_HOST__Draw_DrawString(20, 100, COLOR_TITLE, g_pendingSpendText);
-        else
-            COIN_HOST__Draw_DrawFormattedString(20, 100, COLOR_RED, g_errorFormat, res);
-    }
-    else
-    {
-        COIN_HOST__Draw_DrawString(20, 100, COLOR_GRAY, g_emptyResultLine);
+        const char *text = !res ? g_successText :
+            res == COIN_EDIT_SHORT ? g_editShortText : g_pendingSpendText;
+        COIN_HOST__Draw_DrawString(20, y, !res ? COLOR_GREEN : COLOR_TITLE, text);
     }
 
     if (!g_coinProgressiveCostEnabled)
@@ -69,7 +81,7 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_DrawEditor(
             g_achievementsDisabledEditorText
         );
     }
-    else if (playCoins != recommendedDisplay)
+    else if (!pending && playCoins != recommendedDisplay)
     {
         COIN_HOST__Draw_DrawString(20, 170, COLOR_YELLOW, g_recommendedText);
         COIN_HOST__Draw_DrawFormattedString(
@@ -102,16 +114,16 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_DrawEditor(
     COIN_HOST__Draw_Unlock();
 }
 #elif defined(PLAYCOIN_MENUS_MAIN)
-PLUGIN_CODE(coin) void PLUGIN_coin_EditPlayCoins(void)
+PLUGIN_CODE(coin) static void PLUGIN_coin_EditPlayCoinsImpl(void)
 {
-    COIN_HOST__RecursiveLock_Lock(&g_coinStateLock);
-
     // apply the edited balance
     Result res = PLUGIN_coin_UpdatePlayCoins();
 
-    u16 playCoins = coinsBin > coinsSpent ? (u16)(coinsBin - coinsSpent) : 0;
-    bool pendingSpendBlocked = coinsSpent > 0;
-    bool refreshFailed = R_FAILED(res);
+    u16 playCoins = g_coinEditor.owner ? g_coinEditor.requested :
+        coinsBin > coinsSpent ? (u16)(coinsBin - coinsSpent) : 0;
+    bool blocked = res != 0 || coinsSpent != 0;
+    if (!res)
+        res = blocked ? COIN_UI_SPEND : COIN_UI_IDLE;
     u32 pendingEarned = PLUGIN_coin_PendingEarned();
     u32 trueCoinDisplay = coinsTrue + pendingEarned; // coinstrue (aka coins ever earned) doesnt decrease
     u32 recommendedDisplay = coinsRec + pendingEarned > coinsSpent ?
@@ -122,39 +134,30 @@ PLUGIN_CODE(coin) void PLUGIN_coin_EditPlayCoins(void)
         playCoins != recommendedDisplay;
     u32 observedDiagSerial = g_coinHardDiagCompletedSerial;
 
-    PLUGIN_coin_DrawEditor(
-        playCoins,
-        trueCoinDisplay,
-        recommendedDisplay,
-        pendingSpendBlocked,
-        refreshFailed,
-        res
-    );
-
+    bool redraw = true;
     do
     {
+        if (redraw)
+        {
+            PLUGIN_coin_DrawEditor(playCoins, trueCoinDisplay, recommendedDisplay, res, blocked);
+            redraw = false;
+        }
         u32 pressed = COIN_HOST__waitInputWithTimeout(50);
 
-        if (pressed & KEY_A)
+        if (!blocked && (pressed & KEY_A))
         {
-            if (!pendingSpendBlocked && !refreshFailed)
-            {
-                res = PLUGIN_coin_SetPlayCoins(playCoins);
-                PLUGIN_coin_DrawEditor(
-                    playCoins,
-                    trueCoinDisplay,
-                    recommendedDisplay,
-                    false,
-                    true,
-                    res
-                );
-            }
+            res = PLUGIN_coin_SetPlayCoins(playCoins);
+            blocked = PLUGIN_coin_EditorStatus() != 0;
+            // cleanup alone didn't start an edit. show the current wallet
+            if (blocked && !g_coinEditor.owner)
+                playCoins = coinsBin > coinsSpent ? (u16)(coinsBin - coinsSpent) : 0;
+            redraw = true;
         }
         else if (pressed & KEY_B)
         {
             break;
         }
-        else
+        else if (pressed && !PLUGIN_coin_EditorStatus())
         {
             bool updated = false;
 
@@ -194,47 +197,41 @@ PLUGIN_CODE(coin) void PLUGIN_coin_EditPlayCoins(void)
                     g_coinProgressiveCostEnabled &&
                     playCoins != recommendedDisplay;
 
-                if (currentWarning != previousWarning || currentRecommended != previousRecommended)
+                redraw = currentWarning != previousWarning || currentRecommended != previousRecommended;
+                previousWarning = currentWarning;
+                previousRecommended = currentRecommended;
+                if (!blocked && res != COIN_UI_IDLE)
                 {
-                    PLUGIN_coin_DrawEditor(
-                        playCoins,
-                        trueCoinDisplay,
-                        recommendedDisplay,
-                        pendingSpendBlocked,
-                        refreshFailed,
-                        res
-                    );
-                    previousWarning = currentWarning;
-                    previousRecommended = currentRecommended;
+                    res = COIN_UI_IDLE;
+                    redraw = true;
                 }
-
-                COIN_HOST__Draw_Lock();
-                COIN_HOST__Draw_DrawString(20, 40, COLOR_WHITE, g_clearSetLine);
-                COIN_HOST__Draw_DrawFormattedString(20, 40, COLOR_WHITE, g_setCoinsFormat, playCoins);
-                if (!pendingSpendBlocked && !refreshFailed)
-                    COIN_HOST__Draw_DrawString(20, 100, COLOR_WHITE, g_clearResultLine);
-                COIN_HOST__Draw_FlushFramebuffer();
-                COIN_HOST__Draw_Unlock();
+                if (!redraw)
+                {
+                    COIN_HOST__Draw_Lock();
+                    COIN_HOST__Draw_DrawString(20, 40, COLOR_WHITE, g_clearSetLine);
+                    COIN_HOST__Draw_DrawFormattedString(20, 40, COLOR_WHITE, g_setCoinsFormat, playCoins);
+                    COIN_HOST__Draw_FlushFramebuffer();
+                    COIN_HOST__Draw_Unlock();
+                }
             }
         }
 
         if (observedDiagSerial != g_coinHardDiagCompletedSerial)
         {
             observedDiagSerial = g_coinHardDiagCompletedSerial;
-            res = g_coinHardDiagLastResult;
-            // the notification is the success message, only show async errors here
-            PLUGIN_coin_DrawEditor(
-                playCoins,
-                trueCoinDisplay,
-                recommendedDisplay,
-                pendingSpendBlocked,
-                refreshFailed || R_FAILED(res),
-                res
-            );
+            // the notification has its own result. don't hide an edit that's still pending
+            if (!blocked && res == COIN_UI_IDLE && R_FAILED(g_coinHardDiagLastResult))
+            {
+                res = g_coinHardDiagLastResult;
+                redraw = true;
+            }
         }
     } while (!COIN_HOST__menuShouldExit);
+}
 
-    COIN_HOST__RecursiveLock_Unlock(&g_coinStateLock);
+PLUGIN_CODE(coin) void PLUGIN_coin_EditPlayCoins(void)
+{
+    PLUGIN_coin_RunWithIo(PLUGIN_coin_EditPlayCoinsImpl);
 }
 #elif defined(PLAYCOIN_MENUS_DEBUG_AND_ACHIEVEMENTS)
 PLUGIN_CODE(coin) static void PLUGIN_coin_ClearDebugBucketLine(u32 y)
@@ -1017,7 +1014,7 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_RunAchievementAction(
             return;
         }
 
-        rc = PLUGIN_coin_TriggerAchievement(achievementIndex);
+        rc = PLUGIN_coin_TriggerAchievementImpl(achievementIndex);
         if (R_FAILED(rc))
         {
             PLUGIN_coin_DrawAchievementActionResult(
@@ -1403,7 +1400,7 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_OpenPlayCoinzMenu(void)
         {
             if (selected == 0u)
             {
-                PLUGIN_coin_EditPlayCoins();
+                PLUGIN_coin_EditPlayCoinsImpl();
             }
             else if (showAchievements && selected == 1u)
             {
@@ -1414,6 +1411,9 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_OpenPlayCoinzMenu(void)
                 PLUGIN_coin_OpenOptions();
             }
 
+            // saving options can leave a coin save pending while this menu stays open
+            if (g_coinBooked.epoch)
+                break;
             bool newShowAchievements = PLUGIN_coin_HasEarnedAchievements();
             u32 newCount = newShowAchievements ? 3u : 2u;
             if (selected >= newCount)

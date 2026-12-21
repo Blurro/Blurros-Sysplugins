@@ -61,6 +61,7 @@ PLUGIN_DATA(blur) static u32 g_blurSleepReplyTarget;
 PLUGIN_BSS(blur) static volatile s32 g_blurSleepIoLock;
 PLUGIN_BSS(blur) static u32 g_blurSleepIoUsers;
 PLUGIN_BSS(blur) static u32 g_blurSleepCycleCounter;
+PLUGIN_BSS(blur) static volatile bool g_blurSleepFenceReady;
 
 PLUGIN_CODE(blur) __attribute__((naked)) void PLUGIN_blur_MenuDrawHook(void)
 {
@@ -268,6 +269,13 @@ PLUGIN_CODE(blur) void PLUGIN_blur_SleepLeaveIo(void)
     if (g_blurSleepIoUsers)
         g_blurSleepIoUsers--;
     PLUGIN_blur_UnlockSleepIo();
+}
+
+PLUGIN_CODE(blur) bool PLUGIN_blur_SleepFenceReady(void)
+{
+    const bool ready = g_blurSleepFenceReady;
+    __dmb();
+    return ready;
 }
 
 PLUGIN_CODE(blur) u32 PLUGIN_blur_SleepCycleCounter(void)
@@ -665,6 +673,9 @@ PLUGIN_MAIN(blur) bool PLUGIN_blur_Main(void)
     if (!PLUGIN_blur_EnsureCoolThread())
         goto fail;
 
+    __dmb();
+    g_blurSleepFenceReady = true;
+
     (void)BLUR_MENU__AddItem(
         &g_blurMenuRegistration,
         BLUR_PLUGIN_ID,
@@ -676,6 +687,8 @@ PLUGIN_MAIN(blur) bool PLUGIN_blur_Main(void)
     return true;
 
 fail:
+    g_blurSleepFenceReady = false;
+    __dmb();
     // only unload Blur if every hook was removed safely
     if (PLUGIN_blur_RollBackHooks(&state))
         return false;

@@ -97,6 +97,26 @@ PLUGIN_coin_handoffControl:
     .word 0                      @ HOME save attempts
     .word 0                      @ HOME snapshots published
     .space 32, 0                  @ catch-up trace, word 53 = finished HOME date
+    .word 0                      @ Loader boot token
+    .word 0                      @ HOME sealed boot token
+    .word 0                      @ Rosalina released boot token
+    .word 0                      @ HOME ready boot token
+    .word 0                      @ active HOME wallet pointer
+    .word 0                      @ active coin ledger pointer
+    .word 0                      @ active HOME scratch pointer
+    .word 0                      @ current HOME PID
+    .word 0                      @ low byte: entering the coin code, next byte: may be changing coins
+    .word 0                      @ launch Rosalina is writing for
+ .word 0                      @ requested launch
+ .word 0                      @ granted launch
+ .word 0                      @ coin work disabled for the rest of this boot
+ .word 0                      @ only Rosalina can grant launches now
+ .word 0                      @ sealed launch
+ .word 0                      @ latest wallet ready to draw
+ .word 0                      @ startup wallet, kept for the first draw
+ .word 0                      @ launch that showed the startup balance
+ .word 0                      @ shared ABI format
+ .word 0                      @ launch currently drawing the balance
 
 @ capture the writer result before Nintendo cleanup clobbers r0
 .global PLUGIN_coin_accountingWriteReturn
@@ -278,9 +298,7 @@ accountingLoadTrusted:
 accountingLoadClampWallet:
     @ higher native balances cannot raise the trusted HOME wallet
     ldrh    r0, [r4, #4]
-    adrl    r1, PLUGIN_coin_homePtr
-    ldr     r1, [r1]
-    ldr     r1, [r1, #4]
+    ldr     r1, [r6, #236]
     ldr     r1, [r1]
     cmp     r1, #300
     movhi   r1, #300
@@ -409,7 +427,9 @@ accountingSaveDone:
     ldr     r5, [r5, #172]
     cmp     r5, #20
     mvnne   r1, #0
-    bl      PLUGIN_coin_FinishHomeCatchupSave
+    adrl    r2, PLUGIN_coin_handoffControl
+    ldr     r12, PLUGIN_coin_finishCatchupAlias
+    blx     r12
     adrl     r5, PLUGIN_coin_handoffControl
     str     r7, [r5]
     mcr     p15, 0, r7, c7, c10, 5
@@ -453,9 +473,8 @@ rtcClockAhead:
     sbcs    r2, r8, r6
 
     @ after an RTC rollback, restart the +3 counter on the first real new day
-    adr     r0, PLUGIN_coin_homePtr
-    ldr     r0, [r0]
-    ldr     r0, [r0, #8]
+    adrl    r0, PLUGIN_coin_handoffControl
+    ldr     r0, [r0, #240]
     ldr     r0, [r0, #68]       @ was the backwards-rebase floor active?
     cmp     r0, #0
     beq     rtcForwardFloorReady
@@ -488,9 +507,8 @@ rtcForwardClearFloor:
     mov     r1, #1
     str     r1, [r0, #52]
     mcr     p15, 0, r1, c7, c10, 5
-    adr     r0, PLUGIN_coin_homePtr
-    ldr     r0, [r0]
-    ldr     r0, [r0, #8]
+    adrl    r0, PLUGIN_coin_handoffControl
+    ldr     r0, [r0, #240]
     mov     r1, #0
     str     r1, [r0, #68]       @ stop old-day floor before new-day calc
     str     r1, [r0, #36]       @ new day: progressive Today starts at zero
@@ -519,9 +537,8 @@ rtcForwardFloorReady:
     str     r1, [r0, #16]
     ldrh    r1, [r4, #6]
     str     r1, [r0, #24]
-    adr     r2, PLUGIN_coin_homePtr
-    ldr     r2, [r2]
-    ldr     r2, [r2, #8]
+    adrl    r2, PLUGIN_coin_handoffControl
+    ldr     r2, [r2, #240]
     ldr     r2, [r2, #40]        @ old progressive remainder before rebase
     str     r2, [r0, #12]
     mov     r1, #1
@@ -530,7 +547,9 @@ rtcForwardFloorReady:
     mov     r0, r4
     mov     r1, r5
     mov     r2, r6
-    bl      PLUGIN_coin_PrepareHomeCatchup
+    adrl    r3, PLUGIN_coin_catchupArgs
+    ldr     r12, PLUGIN_coin_prepareCatchupAlias
+    blx     r12
     pop     {r0, r3, r12, lr}
     b       rtcForwardReady
 
@@ -610,7 +629,9 @@ rtcClockSame:
     str     r1, [r0, #8]
 rtcClockSameReady:
     push    {r0-r4, r12, lr}
-    bl      PLUGIN_coin_RetryHomeCatchup
+    adrl    r0, PLUGIN_coin_catchupArgs
+    ldr     r12, PLUGIN_coin_retryCatchupAlias
+    blx     r12
     pop     {r0-r4, r12, lr}
     pop     {r1}
     subs    r0, r7, r5
@@ -653,22 +674,24 @@ rtcThreeHundredDays:
 PLUGIN_coin_homePtr:
     .word 0                      @ 0x1642c8
 
+.global PLUGIN_coin_catchupArgs
+PLUGIN_coin_catchupArgs:
+    .word 0
 .global PLUGIN_coin_homePtmHistoryFunction
 PLUGIN_coin_homePtmHistoryFunction:
     .word 0
-
-.global PLUGIN_coin_HomeHandoff
-.type   PLUGIN_coin_HomeHandoff, %function
-PLUGIN_coin_HomeHandoff:
-    adrl    r0, PLUGIN_coin_handoffControl
-    bx      lr
-
-.global PLUGIN_coin_HomePtmHistoryFunction
-.type   PLUGIN_coin_HomePtmHistoryFunction, %function
-PLUGIN_coin_HomePtmHistoryFunction:
-    adr     r0, PLUGIN_coin_homePtmHistoryFunction
-    ldr     r0, [r0]
-    bx      lr
+.global PLUGIN_coin_prepareCatchupAlias
+PLUGIN_coin_prepareCatchupAlias:
+    .word 0
+.global PLUGIN_coin_retryCatchupAlias
+PLUGIN_coin_retryCatchupAlias:
+    .word 0
+.global PLUGIN_coin_applyCatchupAlias
+PLUGIN_coin_applyCatchupAlias:
+    .word 0
+.global PLUGIN_coin_finishCatchupAlias
+PLUGIN_coin_finishCatchupAlias:
+    .word 0
 
 PLUGIN_coin_binLast:
     .word 0
@@ -678,9 +701,8 @@ PLUGIN_coin_binLast:
 PLUGIN_coin_homeLoaderPatch:
     ldrh    r6, [r4, #4]
 
-    adr     r9, PLUGIN_coin_homePtr
-    ldr     r9, [r9]              @ ptr to homemenu store
-    ldr     r8, [r9, #0x24]
+    adrl    r8, PLUGIN_coin_handoffControl
+    add     r9, r8, #232
     mov     r7, #1
     str     r7, [r8]
     mcr     p15, 0, r7, c7, c10, 5 @ publish inFlight before pointer loads
@@ -872,7 +894,12 @@ afterBinLogic:
     ldr     r1, [r9, #4]
     ldr     r2, [r9]
     ldr     r3, [r9, #8]
-    bl      PLUGIN_coin_ApplyHomeCatchup
+    sub     sp, sp, #8
+    adrl    r12, PLUGIN_coin_handoffControl
+    str     r12, [sp]
+    ldr     r12, PLUGIN_coin_applyCatchupAlias
+    blx     r12
+    add     sp, sp, #8
     pop     {r0-r3, r12, lr}
 
 finishHomeCalculation:
@@ -881,7 +908,6 @@ finishHomeCalculation:
     ldr     r7, [r8, #20]
     str     r7, [r8, #212]       @ finished HOME calculation calendar stamp
     mcr     p15, 0, r7, c7, c10, 5
-    ldr     r8, [r9, #0x24]
     mov     r7, #0
     str     r7, [r8, #4]          @ consume RTC rebase marker once
     mcr     p15, 0, r7, c7, c10, 5 @ publish state before clearing inFlight
@@ -889,34 +915,6 @@ finishHomeCalculation:
     @ Nintendo HOME replay: original coin-calc return
     add     sp, sp, #0x7c
     pop     {r4, r5, r6, r7, r8, sb, sl, fp, pc}
-
-.global PLUGIN_coin_homeUIReturn
-PLUGIN_coin_homeUIReturn:
-    .word 0                       @ 0x1eef18 on EUR 11.5
- 
-.global PLUGIN_coin_homeLoaderUIHook
-.type   PLUGIN_coin_homeLoaderUIHook, %function
-PLUGIN_coin_homeLoaderUIHook:
-    adr     r0, PLUGIN_coin_homePtr
-    ldr     r3, [r0]              @ ptr to homemenu store
-    ldr     r0, [r3, #4]          @ g_coinBin addr
-    ldr     r3, [r0]
-    
-    ldr     r0, =0x7530
-    cmp     r3, r0
-    blt     notMax
-    adr     r0, PLUGIN_coin_homePtr     @ if 300000 set text to 'Maxed'
-    ldr     r0, [r0]
-    add     r2, r0, #12
-notMax:
-    adr     r0, PLUGIN_coin_homeUIReturn
-    ldr     r0, [r0]
-    push    {r0}
-
-    mov     r1, #0x10
-    add     r0, sp, #0x14         @ add 4 to account for pushed return
-
-    pop     {pc}
 
 .global PLUGIN_coin_preCoinHook
 .type   PLUGIN_coin_preCoinHook, %function
@@ -932,7 +930,8 @@ PLUGIN_coin_preCoinHook:
     add     r3, r0, #32
     push    {r3}
 
-    ldr     r0, [r0, #8]
+    adrl    r0, PLUGIN_coin_handoffControl
+    ldr     r0, [r0, #240]
     ldrh    r3, [r4, #4]
     strh    r3, [r0, #4]
     mov     r3, #0
@@ -973,8 +972,8 @@ historyNewStepsReady:
     str     r2, [r3]
     mcr     p15, 0, r2, c7, c10, 5 @ publish inFlight before pointer loads
     mov     r3, #0
-    ldr     r2, PLUGIN_coin_homePtr
-    ldr     r2, [r2, #8]
+    adrl    r2, PLUGIN_coin_handoffControl
+    ldr     r2, [r2, #240]
     ldr     r3, [r2, #8]
     bic     r3, r3, #2
     str     r3, [r2, #8]
@@ -1002,8 +1001,8 @@ PLUGIN_coin_costPlus3Hook:
     mov     r0, #1
     str     r0, [r12]
     mcr     p15, 0, r0, c7, c10, 5 @ publish inFlight before pointer loads
-    ldr     r0, PLUGIN_coin_homePtr
-    ldr     r0, [r0, #8]
+    adrl    r0, PLUGIN_coin_handoffControl
+    ldr     r0, [r0, #240]
     ldr     r2, [r0, #48]
     cmp     r2, #0
     bne     costSplitActive
@@ -1040,8 +1039,8 @@ costNormalLoop:
     b       costNormalLoop
 
 costNormalDone:
-    ldr     r0, PLUGIN_coin_homePtr
-    ldr     r0, [r0, #8]
+    adrl    r0, PLUGIN_coin_handoffControl
+    ldr     r0, [r0, #240]
     str     r2, [r0, #32]
     add     r1, r12, r2
     str     r1, [r0, #36]
@@ -1082,8 +1081,8 @@ costStartProgressiveLoop:
     b       costStartProgressiveLoop
 
 costStartProgressiveDone:
-    ldr     r0, PLUGIN_coin_homePtr
-    ldr     r0, [r0, #8]
+    adrl    r0, PLUGIN_coin_handoffControl
+    ldr     r0, [r0, #240]
     str     r2, [r0, #32]
     add     r1, r12, r2
     str     r1, [r0, #36]
@@ -1132,8 +1131,8 @@ costSplitProgressiveLoop:
     b       costSplitProgressiveLoop
 
 costSplitProgressiveDone:
-    ldr     r0, PLUGIN_coin_homePtr
-    ldr     r0, [r0, #8]
+    adrl    r0, PLUGIN_coin_handoffControl
+    ldr     r0, [r0, #240]
     str     r2, [r0, #32]
     add     r1, r12, r2
     str     r1, [r0, #36]
@@ -1150,8 +1149,8 @@ costFlatLoop:
     b       costFlatLoop
 
 costFlatDone:
-    ldr     r0, PLUGIN_coin_homePtr
-    ldr     r0, [r0, #8]
+    adrl    r0, PLUGIN_coin_handoffControl
+    ldr     r0, [r0, #240]
     str     r3, [r0, #44]
     ldrh    r1, [r0, #6]
     cmp     r1, #0
@@ -1182,3 +1181,579 @@ costReturn:
 @
 @    Altered source versions must be plainly marked as such, and must not be misrepresented as being the original software.
 @    This notice may not be removed or altered from any source distribution.
+
+.syntax unified
+@ Rosalina already holds the lock here
+@ only count the display update for the HOME launch we checked
+ui_ready:
+    ldr r1,[r0,#ctl_request]
+    cmp r1,#0
+    beq no
+    ldr r2,[r0,#ctl_grant]
+    cmp r1,r2
+    bne no
+    mcr p15,0,r1,c7,c10,5
+    ldr r3,[r0,#ctl_presented]
+    cmp r3,r1
+    bne no
+    ldr r3,[r0,#ctl_terminal]
+    cmp r3,#0
+    bne no
+    ldr r2,[r0,#ctl_epoch]
+    cmp r2,#0
+    beq no
+    ldr r3,[r0,#ctl_seal]
+    cmp r3,r2
+    bne no
+    mcr p15,0,r1,c7,c10,5
+    ldr r2,[r0,#ctl_request]
+    cmp r1,r2
+    moveq r0,r1
+    bxeq lr
+no: mov r0,#0
+    bx lr
+@ r0 is the native count, r1 is the matching full wallet. the caller owns both
+ui_pack:
+    cmp r0,#300
+    bhi no
+    ldr r2,=30000
+    cmp r1,r2
+    movhi r1,r2
+    orr r0,r1,r0,lsl #15
+    orr r0,r0,#0x80000000
+    bx lr
+
+.ltorg
+
+.global PLUGIN_coin_pageAccountingEnd
+PLUGIN_coin_pageAccountingEnd:
+.balign 4096,0
+.global PLUGIN_coin_pageGate
+PLUGIN_coin_pageGate:
+.global PLUGIN_coin_gateControl
+PLUGIN_coin_gateControl: .word 0
+.global PLUGIN_coin_gateHomePtr
+PLUGIN_coin_gateHomePtr: .word 0
+.global PLUGIN_coin_homeUIReturn
+PLUGIN_coin_homeUIReturn:
+    .word 0                       @ 0x1eef18 on EUR 11.5
+ 
+.type   PLUGIN_coin_homeLegacyUIHook, %function
+PLUGIN_coin_homeLegacyUIHook:
+    ldr r0,PLUGIN_coin_gateControl
+    ldr     r0, [r0, #236]        @ g_coinBin addr
+    ldr     r3, [r0]
+    
+    ldr     r0, =0x7530
+    cmp     r3, r0
+    blt     notMax
+    adr     r0, PLUGIN_coin_gateHomePtr     @ if 30,000 set text to 'Maxed'
+    ldr     r0, [r0]
+    add     r2, r0, #12
+notMax:
+    adr     r0, PLUGIN_coin_homeUIReturn
+    ldr     r0, [r0]
+    push    {r0}
+
+    mov     r1, #0x10
+    add     r0, sp, #0x14         @ add 4 to account for pushed return
+
+    pop     {pc}
+
+
+.ltorg
+.equ rq,256
+.equ gr,260
+.equ sealedOwner,272
+.equ admission,248
+.equ mutation,249
+.macro own reg
+    ldr \reg, PLUGIN_coin_gateHomePtr
+    ldr \reg, [\reg,#0x28]
+.endm
+.macro checkPair
+    ldr     r1, [r8, #rq]
+    cmp     r1, r0
+    ldreq   r1, [r8, #gr]
+    cmpeq   r1, r0
+.endm
+.equ coinBootToken, 216
+.equ coinBootSeal, 220
+.equ coinBootRelease, 224
+.equ coinBootReady, 228
+.equ coinBootPid, 244
+.equ coinBootNativeBusy, 248
+.equ coinRosWriter, 252
+
+.global PLUGIN_coin_legacyWords
+PLUGIN_coin_legacyWords:
+.global PLUGIN_coin_legacyTls
+PLUGIN_coin_legacyTls: .word 0
+.global PLUGIN_coin_legacyCaller
+PLUGIN_coin_legacyCaller: .word 0
+.global PLUGIN_coin_legacyParents
+PLUGIN_coin_legacyParents: .space 20,0
+.global PLUGIN_coin_legacyClose
+PLUGIN_coin_legacyClose: .word 0
+
+@ keep this block together so Loader can fill it with one mapping
+.if (PLUGIN_coin_legacyTls - PLUGIN_coin_legacyWords) != 0
+    .error "legacy TLS slot moved"
+.endif
+.if (PLUGIN_coin_legacyCaller - PLUGIN_coin_legacyWords) != 4
+    .error "legacy caller slot moved"
+.endif
+.if (PLUGIN_coin_legacyParents - PLUGIN_coin_legacyWords) != 8
+    .error "legacy parent slots moved"
+.endif
+.if (PLUGIN_coin_legacyClose - PLUGIN_coin_legacyWords) != 28
+    .error "legacy close slot moved"
+.endif
+.if (. - PLUGIN_coin_legacyWords) != 32
+    .error "legacy literal block changed size"
+.endif
+
+.global PLUGIN_coin_legacyEnter
+.type PLUGIN_coin_legacyEnter, %function
+PLUGIN_coin_legacyEnter:
+    push    {r0-r3, r12, lr}
+    mrs     r12, cpsr
+    @ other HOME threads leave the wallet alone
+    ldr     r2, PLUGIN_coin_legacyTls
+    ldr     r2, [r2]
+    cmp     r2, #0
+    beq     .LlegacyDeny
+    mrc     p15, 0, r3, c13, c0, 3
+    cmp     r2, r3
+    bne     .LlegacyDeny
+
+    ldr     r2, PLUGIN_coin_legacyCaller
+    cmp     lr, r2
+    addne   r2, r2, #0x58
+    cmpne   lr, r2
+    bne     .LlegacyDeny
+    @ only read the next return once the nearer frame checks out
+    add     r0, sp, #104
+    adr     r1, PLUGIN_coin_legacyParents
+    ldr     r3, .LlegacySlots
+.LlegacyParent:
+    and     lr, r3, #31
+    ldr     r2, [r0, lr, lsl #2]
+    ldr     lr, [r1], #4
+    cmp     r2, lr
+    bne     .LlegacyDeny
+    movs    r3, r3, lsr #5
+    bne     .LlegacyParent
+    ldr     r5, [r4, #0xC0]
+    b       .LcoinBootSaved
+.LlegacyDeny:
+    msr     cpsr_f, r12
+    pop     {r0-r3, r12, lr}
+    ldr     r0, [r4, #0xC0]
+    b       .LcoinBootSkipped
+.LlegacySlots:
+    .word 3 | (7 << 5) | (13 << 10) | (17 << 15) | (19 << 20)
+
+.global PLUGIN_coin_legacyNoUnlock
+.type PLUGIN_coin_legacyNoUnlock, %function
+PLUGIN_coin_legacyNoUnlock:
+    bx      lr
+
+.global PLUGIN_coin_legacyEnd
+.type PLUGIN_coin_legacyEnd, %function
+PLUGIN_coin_legacyEnd:
+    mov     r6, r0
+    adr     lr, .LlegacyClosed
+    ldr     pc, PLUGIN_coin_legacyClose
+.LlegacyClosed:
+    b       PLUGIN_coin_bootEnd
+
+.global PLUGIN_coin_bootEnter
+.type PLUGIN_coin_bootEnter, %function
+PLUGIN_coin_bootEnter:
+    push    {r0-r3, r12, lr}
+    mrs     r12, cpsr
+.LcoinBootSaved:
+    @ if Rosalina is writing, skip the coins and let HOME carry on
+    ldr r8,PLUGIN_coin_gateControl
+    own     r0
+    cmp     r0, #0
+    beq     .LplainSkip
+    checkPair
+    bne     .LuiTry
+    mcr     p15, 0, r0, c7, c10, 5
+    ldr     r1, [r8, #admission]
+    cmp     r1, #0
+    bne     .LplainSkip
+    mov     r3, #1
+    strb    r3, [r8, #admission]
+    mcr     p15, 0, r3, c7, c10, 5
+    checkPair
+    bne     .LplainSkip         @ launch changed before we could touch the coins
+    strb    r3, [r8, #mutation]
+    mcr     p15, 0, r3, c7, c10, 5
+    checkPair
+    ldreq   r1, [r8, #coinRosWriter]
+    cmpeq   r1, #0
+    bne     .LcoinBootSkip
+    mcr     p15, 0, r3, c7, c10, 5
+    ldr     r1, [r8, #coinBootToken]
+    ldr     r2, [r8, #coinBootSeal]
+    cmp     r2, r1
+    bne     .LcoinBootRun
+    ldr     r2, [r8, #coinBootRelease]
+    cmp     r2, #3              @ handoff disabled, let HOME run normally
+    beq     .LcoinBootRun
+    cmp     r2, r1
+    bne     .LcoinBootSkip      @ leave this pass for Rosalina if it starts late
+    ldr     r2, [r8, #96]       @ keep this pass until the SD save is confirmed
+    cmp     r2, #4
+    beq     .LcoinBootSkip
+.LcoinBootRun:
+    msr     cpsr_f, r12
+    pop     {r0-r3, r12, lr}
+    adr     lr, .LcoinBootInitialized
+    ldr     pc, PLUGIN_coin_bootInit
+.LcoinBootSkip:
+    mov     r3, #0
+    mcr     p15, 0, r3, c7, c10, 5
+    strb    r3, [r8, #mutation]
+    mcr     p15, 0, r3, c7, c10, 5
+    strb    r3, [r8, #admission]
+    b       .LuiTry
+.LuiTry:
+    msr     cpsr_f, r12
+    pop     {r0-r3, r12, lr}
+    mov     r0,r8
+    own     r1
+    b       ui_enter
+.LplainSkip:
+    msr     cpsr_f, r12
+    pop     {r0-r3, r12, lr}
+    mov     r0, r5
+    adr     lr, .LcoinBootSkipped
+    ldr     pc, PLUGIN_coin_bootUnlock
+.LcoinBootSkipped:
+    add     sp, sp, #0x34
+    pop     {r4-r8, r10, pc}
+.LcoinBootInitialized:
+    ldr r8,PLUGIN_coin_gateControl
+    ldr     r8, [r8, #180]
+    add     r0, sp, #12
+    ldr     pc, PLUGIN_coin_bootCalc
+
+.global PLUGIN_coin_bootEnd
+.type PLUGIN_coin_bootEnd, %function
+PLUGIN_coin_bootEnd:
+    push    {r0-r3, r12, lr}
+    mrs     r12, cpsr
+    mov     r10, #0
+    ldr r0,PLUGIN_coin_gateControl
+    ldr     r1, [r0, #coinBootToken]
+    cmp     r1, #0
+    beq     .LcoinBootUnlock
+    cmp     r6, #0
+    bmi     .LcoinBootUnlock
+    ldr     r2, [r0, #180]
+    add     r8, r8, #1
+    cmp     r2, r8
+    ldreq   r2, [r0, #172]
+    cmpeq   r2, #20
+    bne     .LcoinBootUnlock
+    ldr     r2, [r0, #168]
+    cmp     r2, #0
+    bmi     .LcoinBootUnlock
+    ldr     r2, [r0, #96]
+    cmp     r2, #0
+    beq     .LcoinBootSeal
+    cmp     r2, #4
+    bne     .LcoinBootUnlock
+    ldr     r2, [r0, #136]
+    cmn     r2, #1
+    beq     .LcoinBootUnlock
+    add     r2, r2, #1
+    ldr     r3, [r0, #48]
+    cmp     r2, r3
+    bne     .LcoinBootUnlock
+    ldr     r2, [r0, #44]
+    cmp     r2, #0
+    beq     .LcoinBootUnlock
+    ldr     r3, [r0, #112]
+    cmp     r2, r3
+    bne     .LcoinBootUnlock
+.LcoinBootSeal:
+    own     r1
+    ldrh    r2,[sp,#36]       @ native count HOME actually read this time
+    ldr     r3,[r0,#236]
+    cmp     r3,#0
+    beq     .LcoinBootUnlock
+    ldr     r3,[r3]           @ read the full wallet before giving up the coin gate
+    bl      ui_native_publish
+    mov     r10,r0
+    ldr     r0,PLUGIN_coin_gateControl
+.LcoinBootUnlock:
+    mov r3, #0
+    mcr p15, 0, r3, c7, c10, 5
+    strb r3, [r0, #mutation]
+    mcr p15, 0, r3, c7, c10, 5
+    strb r3, [r0, #admission]
+    mcr p15, 0, r3, c7, c10, 5
+    msr     cpsr_f, r12
+    pop     {r0-r3, r12, lr}
+    mov     r0, r5
+    adr     lr, .LcoinBootUnlocked
+    ldr     pc, PLUGIN_coin_bootUnlock
+.LcoinBootUnlocked:
+    ldr     pc, PLUGIN_coin_bootPresent
+
+.global PLUGIN_coin_bootInit
+PLUGIN_coin_bootInit: .word 0
+.global PLUGIN_coin_bootUnlock
+PLUGIN_coin_bootUnlock: .word 0
+.global PLUGIN_coin_bootCalc
+PLUGIN_coin_bootCalc: .word 0
+.global PLUGIN_coin_bootPresent
+PLUGIN_coin_bootPresent: .word 0
+.syntax unified
+.arm
+.arch armv6k
+.section .plugin_coin,"ax",%progbits
+.equ ctl_epoch,216
+.equ ctl_seal,220
+.equ ctl_release,224
+.equ ctl_request,256
+.equ ctl_grant,260
+.equ ctl_writer,252
+.equ ctl_terminal,264
+.equ ctl_sealed_launch,272
+.equ ctl_packed,276
+.equ ctl_sealed_packed,280
+.equ ctl_presented,284
+.equ ctl_abi,288
+.equ ctl_started,292
+.global ui_enter,ui_text,ui_tail,ui_ready,ui_pack,ui_freeze
+@ only draw here after skipping the coin work and dropping our claim
+@ r0 control, r1 launch ID, r4 model, r5 stock lock, r7 zero
+@ keep the wallet in r8 and the draw mode in r10 until HOME finishes drawing
+ui_enter:
+    cmp r1,#0
+    beq skip
+    ldr r2,[r0,#ctl_terminal]
+    cmp r2,#0
+    bne skip
+    ldr r2,[r0,#ctl_request]
+    cmp r1,r2
+    bne skip
+    mcr p15,0,r1,c7,c10,5
+    ldr r2,[r0,#ctl_epoch]
+    cmp r2,#0
+    beq skip
+    ldr r3,[r0,#ctl_seal]
+    cmp r2,r3
+    bne skip
+    ldr r3,[r0,#ctl_release]
+    cmp r3,#3
+    beq skip
+    cmp r2,r3
+    bne cold_capture
+    ldr r2,[r0,#ctl_writer]
+    cmp r2,#0
+    bne skip
+    mov r6,#0
+    ldr r8,[r0,#ctl_packed]
+    b captured
+cold_capture:
+    ldr r3,[r0,#ctl_presented]
+    cmp r3,r1
+    beq skip                  @ this HOME already showed the startup balance
+    ldr r3,[r0,#ctl_sealed_launch]
+    cmp r3,#0
+    beq skip
+    mov r6,#1
+    ldr r8,[r0,#ctl_sealed_packed]
+captured:
+    mov r3,r8,lsr #24
+    cmp r3,#0x80
+    bne skip
+    mov r2,r8,lsl #17
+    mov r2,r2,lsr #17
+    ldr r3,=30000
+    cmp r2,r3
+    bhi skip
+    mov r3,r8,lsl #8
+    mov r3,r3,lsr #23
+    cmp r3,#300
+    bhi skip
+    ldr r2,[r0,#ctl_started]
+    cmp r2,r1
+    beq skip
+    str r1,[r0,#ctl_started]
+    mcr p15,0,r2,c7,c10,5
+    ldr r2,[r0,#ctl_request]
+    cmp r1,r2
+    bne skip
+    ldr r2,[r0,#ctl_terminal]
+    cmp r2,#0
+    bne skip
+    cmp r6,#0
+    bne do_display
+    ldr r2,[r0,#ctl_writer]
+    cmp r2,#0
+    beq do_display
+    ldr r2,[r0,#ctl_started]
+    cmp r2,r1
+    moveq r2,#0
+    streq r2,[r0,#ctl_started]  @ writer got here first. let the next HOME call try again
+    b skip
+do_display:
+    ldr r10,=0x55500002
+    orr r10,r10,r6
+    mov r6,#0
+    strh r3,[sp,#12]
+    mov r0,r5
+    adr lr,present
+    ldr pc,PLUGIN_coin_bootUnlock
+present:
+    ldr pc,PLUGIN_coin_bootPresent
+skip:
+    mov r0,r5
+    adr lr,ret
+    ldr pc,PLUGIN_coin_bootUnlock
+ret:
+    add sp,sp,#0x34
+    pop {r4-r8,r10,pc}
+@ HOME reaches +0x50 with its format from +0x4c still in r2
+.global PLUGIN_coin_homeLoaderUIHook
+PLUGIN_coin_homeLoaderUIHook:
+ui_text:
+    ldr r0,=0x55500002
+    bic r1,r10,#1
+    cmp r1,r0
+    bne legacy_text
+    mov r3,r8,lsl #17
+    mov r3,r3,lsr #17
+    ldr r0,=30000
+    cmp r3,r0
+    ldrhs r2,PLUGIN_coin_gateHomePtr
+    addhs r2,r2,#12
+    mov r1,#0x10
+    add r0,sp,#0x10
+    ldr pc,PLUGIN_coin_homeUIReturn
+legacy_text:
+    b PLUGIN_coin_homeLegacyUIHook
+@ HOME has finished drawing. use the launch ID, not a PID that might change
+.global PLUGIN_coin_bootReady
+PLUGIN_coin_bootReady:
+ui_tail:
+    push {r0-r3,r12,lr}
+    mrs r12,cpsr
+    ldr r0,=0x55500003
+    cmp r10,r0
+    beq cold_check
+    cmp r10,#0
+    beq tail_ret
+    ldr r0,=0x55500002
+    cmp r10,r0
+    beq warm_done
+    ldr r0,PLUGIN_coin_gateControl
+    ldr r1,[r0,#ctl_epoch]
+    cmp r10,r1
+    bne tail_ret
+    ldr r2,PLUGIN_coin_gateHomePtr
+    ldr r2,[r2,#0x28]
+    ldr r3,[r0,#ctl_sealed_launch]
+    cmp r2,r3
+    bne tail_ret
+    b common
+cold_check:
+    ldr r0,PLUGIN_coin_gateControl
+    ldr r2,PLUGIN_coin_gateHomePtr
+    ldr r2,[r2,#0x28]
+    ldr r1,[r0,#ctl_epoch]
+    cmp r1,#0
+    beq tail_ret
+    ldr r3,[r0,#ctl_seal]
+    cmp r3,r1
+    bne tail_ret
+    ldr r3,[r0,#ctl_started]
+    cmp r3,r2
+    bne tail_ret
+common:
+    cmp r2,#0
+    beq tail_ret
+    ldr r3,[r0,#ctl_terminal]
+    cmp r3,#0
+    bne tail_ret
+    ldr r3,[r0,#ctl_request]
+    cmp r3,r2
+    bne tail_ret
+    mcr p15,0,r2,c7,c10,5
+    str r2,[r0,#ctl_presented]
+    ldr r3,=0x55500003
+    cmp r10,r3
+    beq clear_started        @ only the extra startup draw needs to clear this flag
+    b tail_ret
+warm_done:
+    ldr r0,PLUGIN_coin_gateControl
+    ldr r2,PLUGIN_coin_gateHomePtr
+    ldr r2,[r2,#0x28]
+clear_started:
+    ldr r3,[r0,#ctl_request]
+    cmp r3,r2
+    ldreq r3,[r0,#ctl_started]
+    cmpeq r3,r2
+    moveq r3,#0
+    mcreq p15,0,r3,c7,c10,5
+    streq r3,[r0,#ctl_started]  @ let the next HOME call show a newer balance
+tail_ret:
+    msr cpsr_f,r12
+    pop {r0-r3,r12,lr}
+    b ret
+@ r0 control, r1 launch ID, r2 native count, r3 full wallet
+@ HOME still owns the coins here. save the balance and launch ID before marking them ready
+ui_freeze:
+ui_native_publish:
+    push {r12,lr}
+    cmp r2,#300
+    bhi freeze_bad
+    cmp r1,#0
+    beq freeze_bad
+    ldr r12,[r0,#ctl_request]
+    cmp r12,r1
+    ldreq r12,[r0,#ctl_grant]
+    cmpeq r12,r1
+    bne freeze_bad
+    ldr r12,[r0,#ctl_terminal]
+    cmp r12,#0
+    ldrbeq r12,[r0,#249]
+    cmpeq r12,#1
+    bne freeze_bad
+    ldr r12,=30000
+    cmp r3,r12
+    movhi r3,r12
+    orr r2,r3,r2,lsl #15
+    orr r2,r2,#0x80000000
+    ldr r12,[r0,#96]
+    cmp r12,#0
+    streq r2,[r0,#ctl_packed]  @ in phase 4, wait until the private save is confirmed
+    ldr r3,[r0,#ctl_epoch]
+    ldr r12,[r0,#ctl_seal]
+    cmp r12,r3
+    beq freeze_bad            @ already saved this boot's startup balance, don't replace it
+    str r2,[r0,#ctl_sealed_packed]
+    str r1,[r0,#ctl_sealed_launch]
+    mcr p15,0,r1,c7,c10,5
+    str r3,[r0,#ctl_seal]
+    mcr p15,0,r1,c7,c10,5
+    mov r0,r3
+    pop {r12,pc}
+freeze_bad:
+    mov r0,#0
+    pop {r12,pc}
+.ltorg
+.ltorg
+
+
+
+.global PLUGIN_coin_pageGateEnd
+PLUGIN_coin_pageGateEnd:

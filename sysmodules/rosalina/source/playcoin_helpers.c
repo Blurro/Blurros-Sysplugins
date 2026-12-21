@@ -190,7 +190,7 @@ PLUGIN_CODE(coin) bool PLUGIN_coin_RecordBlackjackDeposit(
 {
     COIN_HOST__RecursiveLock_Lock(&g_coinStateLock);
 
-    if (g_coinsFailed || !g_patchedHome || destroyedFeeCoins > depositedCoins)
+    if (g_coinsFailed || !g_patchedHome || g_coinBooked.epoch || destroyedFeeCoins > depositedCoins)
         goto rejected;
 
     Handle homeProcess = 0;
@@ -231,7 +231,7 @@ PLUGIN_CODE(coin) u32 PLUGIN_coin_RecordBlackjackQualified(u32 qualifiedCoins)
 {
     COIN_HOST__RecursiveLock_Lock(&g_coinStateLock);
 
-    if (g_coinsFailed || !g_patchedHome || !qualifiedCoins)
+    if (g_coinsFailed || !g_patchedHome || g_coinBooked.epoch || !qualifiedCoins)
         goto rejected;
 
     u32 deposited = PLUGIN_coin_GetBlackjackDeposited();
@@ -261,7 +261,7 @@ PLUGIN_CODE(coin) bool PLUGIN_coin_RecordBlackjackWithdrawal(
 {
     COIN_HOST__RecursiveLock_Lock(&g_coinStateLock);
 
-    if (g_coinsFailed || !g_patchedHome || netSurplusCoins > receivedCoins)
+    if (g_coinsFailed || !g_patchedHome || g_coinBooked.epoch || netSurplusCoins > receivedCoins)
         goto rejected;
 
     Handle homeProcess = 0;

@@ -36,6 +36,7 @@ extern Result PLUGIN_coin_svcSendSyncRequest(Handle handle);
 extern bool PLUGIN_coin_PrepareHomeMenu(PluginMenuLoaderContext *context);
 extern bool PLUGIN_coin_PrepareNewsList(PluginMenuLoaderContext *context);
 extern bool PLUGIN_coin_PrepareSettings(PluginMenuLoaderContext *context);
+extern void PLUGIN_coin_HomeProcessCreated(PluginMenuLoaderContext *context);
 extern void PLUGIN_coin_SettingsProcessCreated(PluginMenuLoaderContext *context);
 extern void PLUGIN_coin_NewsListProcessCreated(PluginMenuLoaderContext *context);
 
@@ -49,14 +50,15 @@ PLUGIN_DATA(coin) void *pluginTable_coin[] = {
     (void*)FSFILE_GetSize,
     (void*)PLUGIN_MENU_RegisterTitlePatch,
     (void*)PLUGIN_MENU_UnregisterTitlePatch,
-    (void*)PLUGIN_MENU_RegisterHomePatch,
-    (void*)PLUGIN_MENU_UnregisterHomePatch,
+    NULL, // keep earlier slot layout
+    NULL,
     (void*)PLUGIN_MENU_GetApiVersion,
     (void*)PLUGIN_MENU_MapPage,
     (void*)PLUGIN_MENU_UnmapPage,
     (void*)PLUGIN_MENU_TempAlloc,
     (void*)PLUGIN_MENU_TempFree,
     (void*)PLUGIN_MENU_BridgeSend,
+    (void*)svcGetProcessId,
 };
 
 #define COIN_HOST__FSUSER_OpenArchive  ((Result(*)(FS_Archive*,FS_ArchiveID,FS_Path))pluginTable_coin[0])
@@ -68,8 +70,6 @@ PLUGIN_DATA(coin) void *pluginTable_coin[] = {
 #define COIN_HOST__FSFILE_GetSize      ((Result(*)(Handle,u64*))pluginTable_coin[6])
 #define COIN_MENU__RegisterTitlePatch  ((bool(*)(PluginMenuLoaderTitlePatch*))pluginTable_coin[7])
 #define COIN_MENU__UnregisterTitlePatch ((bool(*)(PluginMenuLoaderTitlePatch*))pluginTable_coin[8])
-#define COIN_MENU__RegisterHomePatch   ((bool(*)(PluginMenuLoaderHomePatch*))pluginTable_coin[9])
-#define COIN_MENU__UnregisterHomePatch ((bool(*)(PluginMenuLoaderHomePatch*))pluginTable_coin[10])
 #define COIN_MENU__GetApiVersion       ((u32(*)(void))pluginTable_coin[11])
 #define COIN_MENU__MapPage             ((bool(*)(Handle,u32,u32*,u32*))pluginTable_coin[12])
 #define COIN_MENU__UnmapPage           ((void(*)(u32))pluginTable_coin[13])
@@ -96,9 +96,23 @@ PLUGIN_RODATA(coin) static const u64 g_coinSettingsTitleIds[] = {
     0x0004001000028000ULL, // Taiwan
 };
 
-PLUGIN_DATA(coin) static PluginMenuLoaderHomePatch g_coinHomePatch = {
+PLUGIN_RODATA(coin) static const u64 g_coinHomeTitleIds[] = {
+    0x0004003000008202ULL, // Japan
+    0x0004003000008F02ULL, // USA
+    0x0004003000009802ULL, // Europe
+    0x000400300000A102ULL, // China
+    0x000400300000A902ULL, // Korea
+    0x000400300000B102ULL, // Taiwan
+};
+
+PLUGIN_DATA(coin) static PluginMenuLoaderTitlePatch g_coinHomePatch = {
+    .titleIds = g_coinHomeTitleIds,
+    .titleIdCount = sizeof(g_coinHomeTitleIds) / sizeof(g_coinHomeTitleIds[0]),
     .prepare = PLUGIN_coin_PrepareHomeMenu,
+    .processCreated = PLUGIN_coin_HomeProcessCreated,
+    .loaderFinished = NULL,
     .next = NULL,
+    .menuEpoch = 0,
 };
 
 PLUGIN_DATA(coin) static PluginMenuLoaderTitlePatch g_coinNewsListPatch = {
@@ -939,15 +953,19 @@ PLUGIN_CODE(coin) bool PLUGIN_coin_InitializeHomeMenuState(
     return true;
 }
 
-extern volatile u32 *PLUGIN_coin_HomeHandoff(void);
-extern u32 PLUGIN_coin_HomePtmHistoryFunction(void);
+typedef struct CoinCatchupArgs {
+    volatile u32 *state;
+    u32 query;
+} CoinCatchupArgs;
 
-PLUGIN_CODE(coin) static bool PLUGIN_coin_CatchupLeapYear(u32 year)
+__attribute__((section(".plugin_coin.catchup"),used)) __attribute__((no_reorder)) void PLUGIN_coin_catchupClosureStart(void) {}
+
+__attribute__((section(".plugin_coin.catchup"),used)) __attribute__((no_reorder)) static bool PLUGIN_coin_CatchupLeapYear(u32 year)
 {
     return year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u);
 }
 
-PLUGIN_CODE(coin) static u32 PLUGIN_coin_CatchupOrdinal(u32 date)
+__attribute__((section(".plugin_coin.catchup"),used)) __attribute__((no_reorder)) static u32 PLUGIN_coin_CatchupOrdinal(u32 date)
 {
     u32 year = date & 0xFFFFu;
     u32 month = (date >> 16) & 0xFFu;
@@ -975,10 +993,8 @@ PLUGIN_CODE(coin) static u32 PLUGIN_coin_CatchupOrdinal(u32 date)
     return ordinal + day - 1u;
 }
 
-PLUGIN_CODE(coin) static void PLUGIN_coin_QueryHomeCatchup(void)
+__attribute__((section(".plugin_coin.catchup"),used)) __attribute__((no_reorder)) static void PLUGIN_coin_QueryHomeCatchup(volatile u32 *state, u32 queryAddress)
 {
-    volatile u32 *state = PLUGIN_coin_HomeHandoff();
-    u32 queryAddress = PLUGIN_coin_HomePtmHistoryFunction();
     if (state[24] != 1u || !queryAddress ||
         state[5] != state[28] ||
         (state[12] != state[34] && state[11] != state[28]))
@@ -1039,10 +1055,10 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_QueryHomeCatchup(void)
     state[24] = 2u;
 }
 
-PLUGIN_CODE(coin) void PLUGIN_coin_PrepareHomeCatchup(
-    const u8 *record, u32 oldTimeLow, u32 oldTimeHigh)
+__attribute__((section(".plugin_coin.catchup"),used)) __attribute__((no_reorder)) void PLUGIN_coin_PrepareHomeCatchup(
+    const u8 *record, u32 oldTimeLow, u32 oldTimeHigh, const CoinCatchupArgs *args)
 {
-    volatile u32 *state = PLUGIN_coin_HomeHandoff();
+    volatile u32 *state = args->state;
     if ((state[24] == 1u || state[24] == 2u) &&
         state[5] != state[28])
         state[24] = 0u;
@@ -1080,25 +1096,24 @@ PLUGIN_CODE(coin) void PLUGIN_coin_PrepareHomeCatchup(
     state[33] = state[19];
     state[34] = state[12];
     state[24] = 1u;
-    PLUGIN_coin_QueryHomeCatchup();
+    PLUGIN_coin_QueryHomeCatchup(state, args->query);
 }
 
-PLUGIN_CODE(coin) void PLUGIN_coin_RetryHomeCatchup(void)
+__attribute__((section(".plugin_coin.catchup"),used)) __attribute__((no_reorder)) void PLUGIN_coin_RetryHomeCatchup(const CoinCatchupArgs *args)
 {
-    volatile u32 *state = PLUGIN_coin_HomeHandoff();
+    volatile u32 *state = args->state;
     if ((state[24] == 1u || state[24] == 2u) &&
         state[5] != state[28])
     {
         state[24] = 0u;
         return;
     }
-    PLUGIN_coin_QueryHomeCatchup();
+    PLUGIN_coin_QueryHomeCatchup(state, args->query);
 }
 
-PLUGIN_CODE(coin) void PLUGIN_coin_ApplyHomeCatchup(
-    u8 *record, u32 *wallet, u16 *nativeWallet, u16 *earned)
+__attribute__((section(".plugin_coin.catchup"),used)) __attribute__((no_reorder)) void PLUGIN_coin_ApplyHomeCatchup(
+    u8 *record, u32 *wallet, u16 *nativeWallet, u16 *earned, volatile u32 *state)
 {
-    volatile u32 *state = PLUGIN_coin_HomeHandoff();
     if (state[24] != 2u || !record || !wallet || !nativeWallet || !earned ||
         (state[12] != state[34] && state[11] != state[28]) ||
         *(u32 *)(record + 16) != state[28] ||
@@ -1124,9 +1139,8 @@ PLUGIN_CODE(coin) void PLUGIN_coin_ApplyHomeCatchup(
     state[24] = 3u;
 }
 
-PLUGIN_CODE(coin) void PLUGIN_coin_FinishHomeCatchupSave(u8 *record, Result result)
+__attribute__((section(".plugin_coin.catchup"),used)) __attribute__((no_reorder)) void PLUGIN_coin_FinishHomeCatchupSave(u8 *record, Result result, volatile u32 *state)
 {
-    volatile u32 *state = PLUGIN_coin_HomeHandoff();
     if (state[24] != 3u || state[35] != (u32)record)
         return;
 
@@ -1149,6 +1163,8 @@ PLUGIN_CODE(coin) void PLUGIN_coin_FinishHomeCatchupSave(u8 *record, Result resu
     }
 }
 
+__attribute__((section(".plugin_coin.catchup"),used)) __attribute__((no_reorder)) void PLUGIN_coin_catchupClosureEnd(void) {}
+
 PLUGIN_MAIN(coin) bool PLUGIN_coin_Main(void)
 {
     if (!COIN_MENU__GetApiVersion)
@@ -1158,26 +1174,25 @@ PLUGIN_MAIN(coin) bool PLUGIN_coin_Main(void)
     if (SYSPLUGIN_MENU_API_LOADER_REVISION(menuApiVersion) < SYSPLUGIN_MENU_LOADER_API_REVISION ||
         SYSPLUGIN_MENU_API_PUBLIC_REVISION(menuApiVersion) < SYSPLUGIN_MENU_PUBLIC_API_REVISION ||
         !COIN_MENU__RegisterTitlePatch || !COIN_MENU__UnregisterTitlePatch ||
-        !COIN_MENU__RegisterHomePatch || !COIN_MENU__UnregisterHomePatch ||
         !COIN_MENU__MapPage || !COIN_MENU__UnmapPage ||
         !COIN_MENU__TempAlloc || !COIN_MENU__TempFree)
     {
         return false;
     }
 
-    if (!COIN_MENU__RegisterHomePatch(&g_coinHomePatch))
+    if (!COIN_MENU__RegisterTitlePatch(&g_coinHomePatch))
         return false;
 
     if (!COIN_MENU__RegisterTitlePatch(&g_coinNewsListPatch))
     {
-        (void)COIN_MENU__UnregisterHomePatch(&g_coinHomePatch);
+        (void)COIN_MENU__UnregisterTitlePatch(&g_coinHomePatch);
         return false;
     }
 
     if (!COIN_MENU__RegisterTitlePatch(&g_coinSettingsPatch))
     {
         (void)COIN_MENU__UnregisterTitlePatch(&g_coinNewsListPatch);
-        (void)COIN_MENU__UnregisterHomePatch(&g_coinHomePatch);
+        (void)COIN_MENU__UnregisterTitlePatch(&g_coinHomePatch);
         return false;
     }
 

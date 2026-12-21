@@ -14,7 +14,7 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_TryAchievement(u32 index, bool conditi
     if ((g_coinAchievementSavedMask | g_coinPendingAchievementMask) & bit)
         return;
 
-    (void)PLUGIN_coin_TriggerAchievement(index);
+    (void)PLUGIN_coin_TriggerAchievementImpl(index);
 }
 
 PLUGIN_CODE(coin) static bool PLUGIN_coin_MeetsBalanceMilestone(u32 threshold)
@@ -22,7 +22,7 @@ PLUGIN_CODE(coin) static bool PLUGIN_coin_MeetsBalanceMilestone(u32 threshold)
     return coinsRec >= threshold && coinsBin >= threshold;
 }
 
-PLUGIN_CODE(coin) void PLUGIN_coin_CheckBalanceAchievements(void)
+PLUGIN_CODE(coin) static void PLUGIN_coin_CheckBalanceAchievementsImpl(void)
 {
     if (!g_coinAchievementsEnabled)
         return;
@@ -53,6 +53,11 @@ PLUGIN_CODE(coin) void PLUGIN_coin_CheckBalanceAchievements(void)
         coinsTrue >= 30000u && qualified >= 30000u);
 }
 
+PLUGIN_CODE(coin) void PLUGIN_coin_CheckBalanceAchievements(void)
+{
+    PLUGIN_coin_RunWithIo(PLUGIN_coin_CheckBalanceAchievementsImpl);
+}
+
 PLUGIN_CODE(coin) static void PLUGIN_coin_CheckWalkPeriodAchievements(
     u32 day,
     u32 week
@@ -73,19 +78,24 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_CheckWalkAchievements(void)
     if (!g_coinAchievementsEnabled)
         return;
 
-    PLUGIN_coin_CheckBalanceAchievements();
+    PLUGIN_coin_CheckBalanceAchievementsImpl();
     PLUGIN_coin_CheckWalkPeriodAchievements(
         PLUGIN_coin_GetTodayWalked(),
         PLUGIN_coin_SevenDayWalked()
     );
 }
 
-PLUGIN_CODE(coin) void PLUGIN_coin_CheckSpendAchievements(void)
+PLUGIN_CODE(coin) static void PLUGIN_coin_CheckSpendAchievementsImpl(void)
 {
     if (!g_coinAchievementsEnabled)
         return;
 
     PLUGIN_coin_TryAchievement(13u, coinsEverSpent >= 10000u);
+}
+
+PLUGIN_CODE(coin) void PLUGIN_coin_CheckSpendAchievements(void)
+{
+    PLUGIN_coin_RunWithIo(PLUGIN_coin_CheckSpendAchievementsImpl);
 }
 #elif defined(PLAYCOIN_SECRETS_DATA)
 PLUGIN_CODE(coin) static void PLUGIN_coin_DecodeAchievementString(u16 *text, u32 capacity)
@@ -684,15 +694,30 @@ PLUGIN_CODE(coin) static Result PLUGIN_coin_ReleaseNotificationScratch(void)
     return 0;
 }
 
-PLUGIN_CODE(coin) static bool PLUGIN_coin_MatchNewsLedWords(
-    volatile const u32 *candidate,
-    const u32 *pattern
-)
+PLUGIN_CODE(coin) __attribute__((noipa)) static bool PLUGIN_coin_NewsLedWords(
+    volatile u32 *words, bool yellow, bool write)
 {
-    for (u32 i = 0; i < COIN_NEWS_LED_WORD_COUNT; i++)
+    // both halves use the same wave except for the last word
+    for (u32 half = 0; half < 2u; half++)
     {
-        if (candidate[i] != pattern[i])
-            return false;
+        for (u32 slot = 0; slot < 25u; slot++)
+        {
+            u32 word = 0;
+            if (!slot)
+                word = 0x00FF3C50u;
+            else if (yellow == (slot <= 16u))
+            {
+                u32 wave = (slot - 1u) & 7u;
+                word = half && wave == 7u ? 0x00008CBFu : g_coinNewsLedWave[wave];
+            }
+
+            if (write)
+                *words = word;
+            else if (*words != word)
+                return false;
+
+            words++;
+        }
     }
     return true;
 }
@@ -715,11 +740,10 @@ PLUGIN_CODE(coin) static Result PLUGIN_coin_SetNewsLedYellowCallback(
         for (u32 i = 0; i + COIN_NEWS_LED_WORD_COUNT + 1u <= wordCount; i++)
         {
             volatile u32 *candidate = base + i;
-            bool blue = PLUGIN_coin_MatchNewsLedWords(candidate, g_coinNewsBlueLedWords);
-            bool yellow = PLUGIN_coin_MatchNewsLedWords(candidate, g_coinNewsYellowLedWords);
-
-            if ((!blue && !yellow) ||
-                candidate[COIN_NEWS_LED_WORD_COUNT] != 0x00FF5050u)
+            // skip nonmatches before checking the whole LED pattern
+            if (candidate[0] != 0x00FF3C50u ||
+                candidate[COIN_NEWS_LED_WORD_COUNT] != 0x00FF5050u ||
+                !PLUGIN_coin_NewsLedWords(candidate, candidate[1] != 0, false))
             {
                 continue;
             }
@@ -742,8 +766,7 @@ PLUGIN_CODE(coin) static Result PLUGIN_coin_SetNewsLedYellowCallback(
     }
 
     volatile u32 *dst = (volatile u32*)g_coinNewsLedAddress;
-    for (u32 i = 0; i < COIN_NEWS_LED_WORD_COUNT; i++)
-        dst[i] = g_coinNewsYellowLedWords[i];
+    (void)PLUGIN_coin_NewsLedWords(dst, true, true);
 
     COIN_HOST__svcFlushEntireDataCache();
     COIN_HOST__svcInvalidateEntireInstructionCache();
@@ -770,8 +793,7 @@ PLUGIN_CODE(coin) static Result PLUGIN_coin_RestoreNewsLedBlueCallback(
 
     // restore the exact LED slot we patched
     volatile u32 *dst = (volatile u32*)g_coinNewsLedAddress;
-    for (u32 i = 0; i < COIN_NEWS_LED_WORD_COUNT; i++)
-        dst[i] = g_coinNewsBlueLedWords[i];
+    (void)PLUGIN_coin_NewsLedWords(dst, false, true);
     g_coinNewsLedAddress = 0;
 
     COIN_HOST__svcFlushEntireDataCache();
@@ -1614,8 +1636,11 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_HardNotificationTickImpl(u64 delta)
 {
     (void)delta;
 
-    if (g_coinHardDiagState == COIN_DIAG_IDLE)
-        return;
+    if (g_coinsFailed)
+    {
+        g_coinPendingAchievementMask = 0;
+        g_coinHardDiagState = COIN_DIAG_WAIT_RESTORE;
+    }
 
     if (g_coinHardDiagState == COIN_DIAG_WAIT_RESTORE)
     {
@@ -1710,7 +1735,7 @@ PLUGIN_CODE(coin) static void PLUGIN_coin_HardNotificationTickImpl(u64 delta)
 PLUGIN_CODE(coin) static void PLUGIN_coin_HardNotificationTick(u64 delta)
 {
     COIN_HOST__RecursiveLock_Lock(&g_coinStateLock);
-    if (COIN_HOST__Sleep_TryEnterIo())
+    if (g_coinHardDiagState != COIN_DIAG_IDLE && PLUGIN_coin_TrySleepIo())
     {
         PLUGIN_coin_HardNotificationTickImpl(delta);
         COIN_HOST__Sleep_LeaveIo();
@@ -1742,6 +1767,10 @@ PLUGIN_CODE(coin) static Result PLUGIN_coin_TriggerAchievementImpl(u32 achieveme
     if (existingNotifications)
         return PLUGIN_coin_RecordAchievementEarned(achievementIndex);
 
+    // get the callback first so we don't leave the LED on if the list is full
+    if (!COIN_BLUR__AddTickFunc(PLUGIN_coin_HardNotificationTick, COIN_NOTIFICATION_TICK_NS))
+        return (Result)-10;
+
     // yellow now, send on the five-second callback
     Result yellowRc = PLUGIN_coin_BeginNewsLedWindow();
     (void)PLUGIN_coin_EnsureNotificationScratch();
@@ -1751,27 +1780,18 @@ PLUGIN_CODE(coin) static Result PLUGIN_coin_TriggerAchievementImpl(u32 achieveme
     g_coinPendingAchievementMask |= bit;
     g_coinHardDiagState = COIN_DIAG_WAIT_TRIGGER;
 
-    // add the temp callback once, else just rearm it
-    if (!COIN_BLUR__AddTickFunc(PLUGIN_coin_HardNotificationTick, COIN_NOTIFICATION_TICK_NS))
-    {
-        g_coinPendingAchievementMask &= ~bit;
-        if (!g_coinPendingAchievementMask)
-        {
-            Result cleanupRc = PLUGIN_coin_EndNewsLedWindow();
-            g_coinHardDiagState = COIN_DIAG_IDLE;
-            if (R_FAILED(cleanupRc))
-                return cleanupRc;
-        }
-        return (Result)-10;
-    }
-
     return 0;
 }
 
 PLUGIN_CODE(coin) Result PLUGIN_coin_TriggerAchievement(u32 achievementIndex)
 {
     COIN_HOST__RecursiveLock_Lock(&g_coinStateLock);
-    Result rc = PLUGIN_coin_TriggerAchievementImpl(achievementIndex);
+    Result rc = (Result)-1;
+    if (PLUGIN_coin_TryIo())
+    {
+        rc = PLUGIN_coin_TriggerAchievementImpl(achievementIndex);
+        COIN_HOST__Sleep_LeaveIo();
+    }
     COIN_HOST__RecursiveLock_Unlock(&g_coinStateLock);
     return rc;
 }

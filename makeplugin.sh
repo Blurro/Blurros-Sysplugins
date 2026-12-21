@@ -87,11 +87,11 @@ LOADER_PLUGIN_CONFIG=(
 # Files are concatenated in listed order with no gaps, then the combined metadata is padded to 16 bytes.
 # Re-running replaces that plugin's previous metadata. Already-stacked .3nx targets are warned and dropped.
 METADATA_CONFIG=(
-    "blurPLGbase|version105.bin"
-    "coinrosalina|version111.bin|coinasset_icn.lz|coinasset_achv.lz|easytop.binv|mediumtop.binv|hardtop.binv|extremtop.binv"
+    "blurPLGbase|version106.bin"
+    "coinrosalina|version112.bin|coinasset_icn.lz|coinasset_achv.lz|easytop.binv|mediumtop.binv|hardtop.binv|extremtop.binv"
     "PowerPrevent|version101.bin"
     "HelloWorld|version101.bin"
-    "coinloader|version111.bin"
+    "coinloader|version112.bin"
     "IgnoreCfgNor-v101|version101.bin"
 )
 
@@ -106,7 +106,7 @@ METADATA_CONFIG=(
 # Already-stacked inputs are warned and dropped; module+ID duplicates fail the stack.
 
 STACKED_PLUGIN_CONFIG=(
-    "Playcoinz|10|blurPLGbase,coinloader,coinrosalina"
+    "PlayCoinz|10|blurPLGbase,coinloader,coinrosalina"
 )
 
 # USEFUL MARKER AND COMPILER INFORMATION!!!
