@@ -76,18 +76,20 @@ Features art by [@AnasAbdin](https://x.com/AnasAbdin) for *\*secret\** top-scree
 - `sysmodules/loader/source/playcoin.c`
 - `sysmodules/loader/source/playcoin_hooks.c`
 - `sysmodules/loader/source/playcoin_loader.s`
+- `coin_home_icon.inc` - Home Menu notification icon data
 - `sysmodules/rosalina/source/playcoin.c`
 - `sysmodules/rosalina/source/playcoin_hooks.c`
 - `sysmodules/rosalina/source/playcoin_helpers.c`
 - `sysmodules/rosalina/source/playcoin_menus.c`
+- `sysmodules/rosalina/source/playcoin_mode3.c`
 - `sysmodules/rosalina/source/playcoin_secrets.c`
 - `sysmodules/rosalina/source/playcoin_rosalina.s`
 
-**MENU functions used:**
-- Home Menu patches register through `PLUGIN_MENU_RegisterHomePatch`
-- NewsList applet patches register through `PLUGIN_MENU_RegisterTitlePatch`
-- Packed icon and achievement data use `PLUGIN_MENU_UnpackLz10File`
-- Uncompressed achievement image packs use `PLUGIN_MENU_ExtractRawFile`
+- `icn.bin`, `achv.bin` and `achvimages/` - notification and achievement assets
+
+**Markers in:**
+- `sysmodules/rosalina/source/menu.c` - shared menu enter, leave and draw markers used through blur
+- PlayCoinz does not define its own `PLG_MARKER`s
 
 ---
 
